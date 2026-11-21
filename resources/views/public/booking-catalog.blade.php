@@ -11,7 +11,7 @@
     {{-- ── Hero ── --}}
     <section class="catalog-hero-section" style="background-image: url('{{ asset('assets/homepage.jpg') }}');">
         <div class="catalog-hero-content">
-            <h2 id="catalogHeroTitle">Booking Catalog</h2>
+            <h2 id="catalogHeroTitle">Venues & Equipment</h2>
         </div>
     </section>
 
@@ -28,11 +28,6 @@
                             Not sure when to book?<br>View available timeslots here.
                         </p>
                         <div class="d-grid gap-2 mt-3">
-                            <a href="/events-calendar" target="_blank" rel="noopener noreferrer"
-                                class="btn btn-custom d-flex justify-content-center align-items-center"
-                                id="eventsCalendarBtn">
-                                <i class="fa-solid fa-calendar me-2"></i> Events Calendar
-                            </a>
                             <div style="position:relative;">
                                 <span id="requisitionBadge" class="badge bg-danger rounded-pill position-absolute"
                                     style="top:-0.7rem; right:-0.7rem; font-size:0.8em; z-index:2; display:none;">
@@ -43,6 +38,12 @@
                                     <i class="fa-solid fa-file-invoice me-2"></i> Your Requisition Form
                                 </a>
                             </div>
+
+                            <a href="/events-calendar" target="_blank" rel="noopener noreferrer"
+                                class="btn btn-outline-secondary d-flex justify-content-center align-items-center"
+                                id="eventsCalendarBtn">
+                                <i class="fa-solid fa-calendar me-2"></i> Events Calendar
+                            </a>
                         </div>
                     </div>
 
@@ -70,8 +71,7 @@
 
                     {{-- Toolbar: Tabs + Filters + Search --}}
                     <div class="right-content-header w-100">
-                        <div
-                            class="d-flex flex-column flex-xl-row align-items-stretch align-items-xl-center gap-3 w-100">
+                        <div class="d-flex flex-column flex-xl-row align-items-stretch align-items-xl-center gap-3 w-100">
 
                             {{-- Type Tabs --}}
                             <div class="catalog-type-tabs flex-wrap flex-sm-nowrap">
@@ -90,81 +90,16 @@
                             <div
                                 class="d-flex flex-column flex-sm-row align-items-stretch align-items-sm-center gap-2 ms-auto">
 
-                                {{-- Filter Dropdown --}}
-                                <div class="dropdown filter-sort-dropdowns flex-shrink-0">
-                                    <button class="btn btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown"
-                                        aria-expanded="false" id="filterDropdown" data-bs-auto-close="outside">
-                                        <i class="bi bi-sliders2 me-1"></i>
-                                        <span class="d-none d-sm-inline">Filters</span>
+                                                                {{-- Layout toggle (inline, tab-styled) --}}
+                                <div class="catalog-type-tabs flex-shrink-0" id="layoutToggleGroup">
+                                    <button type="button" class="btn catalog-type-tab layout-option-btn active"
+                                        data-layout="grid" aria-label="Grid layout">
+                                        <i class="bi bi-grid-3x3-gap-fill"></i>
                                     </button>
-
-                                    <ul class="dropdown-menu dropdown-menu-end p-2" style="min-width:220px;"
-                                        id="filterDropdownMenu">
-
-                                        {{-- Status --}}
-                                        <li>
-                                            <div class="dropdown-header fw-semibold text-dark px-2 py-1">Status</div>
-                                        </li>
-                                        <li>
-                                            <div class="px-2 mb-2">
-                                                <div class="form-check">
-                                                    <input class="form-check-input status-option" type="radio"
-                                                        name="statusFilter" id="statusAll" value="All" data-status="All"
-                                                        checked>
-                                                    <label class="form-check-label w-100" for="statusAll">All</label>
-                                                </div>
-                                                <div class="form-check">
-                                                    <input class="form-check-input status-option" type="radio"
-                                                        name="statusFilter" id="statusAvailable" value="Available"
-                                                        data-status="Available">
-                                                    <label class="form-check-label w-100" for="statusAvailable">
-                                                        <span class="badge"
-                                                            style="background-color:#22c55e;width:10px;height:10px;display:inline-block;border-radius:50%;padding:0;"></span>
-                                                        Available
-                                                    </label>
-                                                </div>
-                                                <div class="form-check">
-                                                    <input class="form-check-input status-option" type="radio"
-                                                        name="statusFilter" id="statusUnavailable" value="Unavailable"
-                                                        data-status="Unavailable">
-                                                    <label class="form-check-label w-100" for="statusUnavailable">
-                                                        <span class="badge"
-                                                            style="background-color:#ef4444;width:10px;height:10px;display:inline-block;border-radius:50%;padding:0;"></span>
-                                                        Unavailable
-                                                    </label>
-                                                </div>
-                                            </div>
-                                        </li>
-
-                                        <li>
-                                            <hr class="dropdown-divider my-2">
-                                        </li>
-
-                                        {{-- Layout --}}
-                                        <li>
-                                            <div class="dropdown-header fw-semibold text-dark px-2 py-1">Layout</div>
-                                        </li>
-                                        <li>
-                                            <div class="px-2 mb-2">
-                                                <div class="form-check">
-                                                    <input class="form-check-input layout-option" type="radio"
-                                                        name="layoutFilter" id="layoutGrid" value="grid"
-                                                        data-layout="grid" checked>
-                                                    <label class="form-check-label w-100" for="layoutGrid">
-                                                        <i class="bi bi-grid-3x3-gap-fill me-2"></i> Grid
-                                                    </label>
-                                                </div>
-                                                <div class="form-check">
-                                                    <input class="form-check-input layout-option" type="radio"
-                                                        name="layoutFilter" id="layoutList" value="list"
-                                                        data-layout="list">
-                                                    <label class="form-check-label w-100" for="layoutList">
-                                                        <i class="bi bi-list-ul me-2"></i> List
-                                                    </label>
-                                                </div>
-                                            </div>
-                                        </li>
-                                    </ul>
+                                    <button type="button" class="btn catalog-type-tab layout-option-btn"
+                                        data-layout="list" aria-label="List layout">
+                                        <i class="bi bi-list-ul"></i>
+                                    </button>
                                 </div>
 
                                 {{-- Search --}}
@@ -172,13 +107,9 @@
                                     <form id="catalogSearchForm">
                                         <div class="input-group">
                                             <input type="text" class="form-control" id="catalogSearchInput"
-                                                placeholder="Search venues, rooms, or equipment…" aria-label="Search">
+                                                placeholder="Search venues or equipment…" aria-label="Search">
                                             <button class="btn btn-primary" type="submit" id="catalogSearchBtn">
                                                 <i class="bi bi-search"></i>
-                                            </button>
-                                            <button class="btn btn-outline-secondary" type="button" id="clearSearchBtn"
-                                                style="display:none;">
-                                                <i class="bi bi-x"></i>
                                             </button>
                                         </div>
                                     </form>
@@ -189,7 +120,7 @@
 
                     {{-- ── Breadcrumb / Back row (Rooms drill-down only) ── --}}
                     <div id="roomsBreadcrumbRow" class="d-none align-items-center gap-2 mb-3">
-                        <button type="button" class="btn btn-sm btn-outline-secondary" id="roomsBackBtn">
+                        <button type="button" class="btn btn-sm btn-custom" id="roomsBackBtn">
                             <i class="bi bi-arrow-left"></i> Back
                         </button>
                         <nav aria-label="breadcrumb" class="mb-0">
@@ -203,7 +134,7 @@
                     <div id="globalSearchOverlay" class="d-none mb-3">
                         <div class="d-flex justify-content-between align-items-center mb-2">
                             <h6 class="mb-0">Search results</h6>
-                            <button type="button" class="btn btn-sm btn-outline-secondary" id="closeSearchOverlayBtn">
+                            <button type="button" class="btn btn-sm btn-custom" id="closeSearchOverlayBtn">
                                 <i class="bi bi-x-lg"></i> Clear
                             </button>
                         </div>
@@ -309,9 +240,6 @@
                 heroTitleId: 'catalogHeroTitle',
                 searchInputId: 'catalogSearchInput',
                 searchFormId: 'catalogSearchForm',
-                clearSearchBtnId: 'clearSearchBtn',
-                filterDropdownId: 'filterDropdown',
-                filterDropdownMenuId: 'filterDropdownMenu',
                 itemsPerPage: 6,
                 defaultCatalogType: 'venues',
                 defaultLayout: 'grid',

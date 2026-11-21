@@ -189,11 +189,18 @@ class FacilityController extends Controller
                 $query->withCount('childFacilities');
             }
 
+            // Never expose Hidden facilities publicly.
+            $query->whereHas('status', fn($q) => $q->where('status_name', '!=', 'Hidden'));
+
+
             // Hierarchy filters (model scopes)
             $role = $request->input('role');
-            if ($role === 'Venue')     $query->venues();
-            if ($role === 'Room')      $query->rooms();
-            if ($role === 'Container') $query->containers();
+            if ($role === 'Venue')
+                $query->venues();
+            if ($role === 'Room')
+                $query->rooms();
+            if ($role === 'Container')
+                $query->containers();
 
             if ($request->filled('parent_facility_id')) {
                 $query->where('parent_facility_id', $request->input('parent_facility_id'));
@@ -204,7 +211,7 @@ class FacilityController extends Controller
                 $search = $request->input('search');
                 $query->where(function ($q) use ($search) {
                     $q->where('facility_name', 'ILIKE', "%{$search}%")
-                      ->orWhere('facility_code', 'ILIKE', "%{$search}%");
+                        ->orWhere('facility_code', 'ILIKE', "%{$search}%");
                 });
             }
 
@@ -223,7 +230,7 @@ class FacilityController extends Controller
             if ($request->filled('building')) {
                 $query->where('parent_facility_id', $request->input('building'));
             }
-            
+
             $perPage = (int) $request->input('per_page', 6);
             $facilities = $query->orderBy('facility_name')->paginate($perPage);
 
@@ -232,11 +239,11 @@ class FacilityController extends Controller
             );
 
             return response()->json([
-                'data'         => $formatted,
+                'data' => $formatted,
                 'current_page' => $facilities->currentPage(),
-                'last_page'    => $facilities->lastPage(),
-                'total'        => $facilities->total(),
-                'per_page'     => $facilities->perPage(),
+                'last_page' => $facilities->lastPage(),
+                'total' => $facilities->total(),
+                'per_page' => $facilities->perPage(),
             ]);
         } catch (\Exception $e) {
             \Log::error('Error fetching public facilities', [
@@ -245,7 +252,7 @@ class FacilityController extends Controller
             ]);
             return response()->json([
                 'message' => 'Failed to fetch facilities data',
-                'error'   => $e->getMessage(),
+                'error' => $e->getMessage(),
             ], 500);
         }
     }
@@ -391,20 +398,20 @@ class FacilityController extends Controller
             // Nested objects — required by catalog.js card renderer.
             'facility_role' => $facility->facility_role,
             'category' => $facility->category ? [
-                'category_id'   => $facility->category->category_id,
+                'category_id' => $facility->category->category_id,
                 'category_name' => $facility->category->category_name,
             ] : null,
             'subcategory' => $facility->subcategory ? [
-                'subcategory_id'   => $facility->subcategory->subcategory_id,
+                'subcategory_id' => $facility->subcategory->subcategory_id,
                 'subcategory_name' => $facility->subcategory->subcategory_name,
             ] : null,
             'status' => $facility->status ? [
-                'status_id'   => $facility->status->status_id,
+                'status_id' => $facility->status->status_id,
                 'status_name' => $facility->status->status_name,
-                'color_code'  => $facility->status->color_code,
+                'color_code' => $facility->status->color_code,
             ] : null,
             'parent_facility' => $facility->parentFacility ? [
-                'facility_id'   => $facility->parentFacility->facility_id,
+                'facility_id' => $facility->parentFacility->facility_id,
                 'facility_name' => $facility->parentFacility->facility_name,
             ] : null,
 
@@ -438,7 +445,9 @@ class FacilityController extends Controller
         try {
             $data = $request->validate([
                 'facility_name' => [
-                    'required', 'string', 'max:50',
+                    'required',
+                    'string',
+                    'max:50',
                     function ($attribute, $value, $fail) {
                         if (\App\Models\Facility::whereRaw('LOWER(facility_name) = ?', [mb_strtolower($value)])->exists()) {
                             $fail('Facility name is already taken.');
@@ -446,7 +455,9 @@ class FacilityController extends Controller
                     }
                 ],
                 'facility_code' => [
-                    'nullable', 'string', 'max:20',
+                    'nullable',
+                    'string',
+                    'max:20',
                     function ($attribute, $value, $fail) {
                         if ($value && \App\Models\Facility::whereRaw('LOWER(facility_code) = ?', [mb_strtolower($value)])->exists()) {
                             $fail('Facility code is already taken.');
@@ -557,7 +568,7 @@ class FacilityController extends Controller
         }
     }
 
-        /**
+    /**
      * Batch-create a Container facility plus its Rooms in a single transaction.
      * The Main facility is always a Container here (only Container allows rooms).
      * Each room inherits departments from the container unless explicitly provided.
@@ -566,20 +577,22 @@ class FacilityController extends Controller
     {
         try {
             $validated = $request->validate([
-                'facility'   => 'required|array',
+                'facility' => 'required|array',
                 'facility.*' => 'required',
-                'rooms'      => 'present|array',
+                'rooms' => 'present|array',
                 'rooms.*.facility_name' => 'required|string|max:50',
                 'rooms.*.facility_code' => 'nullable|string|max:20',
             ]);
 
             $facilityData = $validated['facility'];
-            $roomsData    = $validated['rooms'] ?? [];
+            $roomsData = $validated['rooms'] ?? [];
 
             // ---- Validate main facility payload (reuses the same rules as store) ----
             $main = \Validator::make($facilityData, [
                 'facility_name' => [
-                    'required', 'string', 'max:50',
+                    'required',
+                    'string',
+                    'max:50',
                     function ($attribute, $value, $fail) {
                         if (Facility::whereRaw('LOWER(facility_name) = ?', [mb_strtolower($value)])->exists()) {
                             $fail('Facility name is already taken.');
@@ -587,34 +600,38 @@ class FacilityController extends Controller
                     }
                 ],
                 'facility_code' => [
-                    'nullable', 'string', 'max:20',
+                    'nullable',
+                    'string',
+                    'max:20',
                     function ($attribute, $value, $fail) {
                         if ($value && Facility::whereRaw('LOWER(facility_code) = ?', [mb_strtolower($value)])->exists()) {
                             $fail('Facility code is already taken.');
                         }
                     }
                 ],
-                'description'    => 'nullable|string|max:250',
-                'location_note'  => 'nullable|string|max:200',
-                'capacity'       => 'required|integer|min:1',
-                'category_id'    => 'required|exists:facility_categories,category_id',
+                'description' => 'nullable|string|max:250',
+                'location_note' => 'nullable|string|max:200',
+                'capacity' => 'required|integer|min:1',
+                'category_id' => 'required|exists:facility_categories,category_id',
                 'subcategory_id' => 'nullable|exists:facility_subcategories,subcategory_id',
-                'departments'    => 'required|array|min:1',
-                'departments.*'  => 'exists:departments,department_id',
-                'location_type'  => 'required|in:Indoors,Outdoors',
-                'base_fee'       => 'required|numeric|min:0',
-                'rate_type'      => 'required|in:Per Hour,Per Event',
-                'status_id'      => 'required|exists:availability_statuses,status_id',
-                'floor_level'    => 'nullable|integer|min:1',
-                'total_levels'   => 'nullable|integer|min:1',
-                'facility_role'  => 'required|in:Container',
-                'created_by'     => 'required|exists:admins,admin_id',
+                'departments' => 'required|array|min:1',
+                'departments.*' => 'exists:departments,department_id',
+                'location_type' => 'required|in:Indoors,Outdoors',
+                'base_fee' => 'required|numeric|min:0',
+                'rate_type' => 'required|in:Per Hour,Per Event',
+                'status_id' => 'required|exists:availability_statuses,status_id',
+                'floor_level' => 'nullable|integer|min:1',
+                'total_levels' => 'nullable|integer|min:1',
+                'facility_role' => 'required|in:Container',
+                'created_by' => 'required|exists:admins,admin_id',
             ])->validate();
 
             // ---- Validate each room ----
             $roomRules = [
                 'facility_name' => [
-                    'required', 'string', 'max:50',
+                    'required',
+                    'string',
+                    'max:50',
                     function ($attribute, $value, $fail) {
                         if (Facility::whereRaw('LOWER(facility_name) = ?', [mb_strtolower($value)])->exists()) {
                             $fail('Facility name is already taken.');
@@ -622,26 +639,28 @@ class FacilityController extends Controller
                     }
                 ],
                 'facility_code' => [
-                    'nullable', 'string', 'max:20',
+                    'nullable',
+                    'string',
+                    'max:20',
                     function ($attribute, $value, $fail) {
                         if ($value && Facility::whereRaw('LOWER(facility_code) = ?', [mb_strtolower($value)])->exists()) {
                             $fail('Facility code is already taken.');
                         }
                     }
                 ],
-                'description'     => 'nullable|string|max:250',
-                'location_note'   => 'nullable|string|max:200',
-                'capacity'        => 'required|integer|min:1',
-                'category_id'     => 'required|exists:facility_categories,category_id',
-                'subcategory_id'  => 'nullable|exists:facility_subcategories,subcategory_id',
-                'departments'     => 'nullable|array',
-                'departments.*'   => 'exists:departments,department_id',
-                'location_type'   => 'required|in:Indoors,Outdoors',
-                'base_fee'        => 'required|numeric|min:0',
-                'rate_type'       => 'required|in:Per Hour,Per Event',
-                'status_id'       => 'required|exists:availability_statuses,status_id',
-                'floor_level'     => 'nullable|integer|min:1',
-                'total_levels'    => 'nullable|integer|min:1',
+                'description' => 'nullable|string|max:250',
+                'location_note' => 'nullable|string|max:200',
+                'capacity' => 'required|integer|min:1',
+                'category_id' => 'required|exists:facility_categories,category_id',
+                'subcategory_id' => 'nullable|exists:facility_subcategories,subcategory_id',
+                'departments' => 'nullable|array',
+                'departments.*' => 'exists:departments,department_id',
+                'location_type' => 'required|in:Indoors,Outdoors',
+                'base_fee' => 'required|numeric|min:0',
+                'rate_type' => 'required|in:Per Hour,Per Event',
+                'status_id' => 'required|exists:availability_statuses,status_id',
+                'floor_level' => 'nullable|integer|min:1',
+                'total_levels' => 'nullable|integer|min:1',
             ];
             $validatedRooms = [];
             foreach ($roomsData as $index => $room) {
@@ -651,22 +670,22 @@ class FacilityController extends Controller
             // ---- Atomic write ----
             $result = \DB::transaction(function () use ($main, $validatedRooms) {
                 $container = Facility::create([
-                    'facility_name'      => $main['facility_name'],
-                    'facility_role'      => 'Container',
-                    'description'        => $main['description'] ?? null,
-                    'location_note'      => $main['location_note'] ?? null,
-                    'capacity'           => $main['capacity'],
-                    'category_id'        => $main['category_id'],
-                    'subcategory_id'     => $main['subcategory_id'] ?? null,
-                    'location_type'      => $main['location_type'],
-                    'base_fee'           => $main['base_fee'],
-                    'rate_type'          => $main['rate_type'],
-                    'status_id'          => $main['status_id'],
+                    'facility_name' => $main['facility_name'],
+                    'facility_role' => 'Container',
+                    'description' => $main['description'] ?? null,
+                    'location_note' => $main['location_note'] ?? null,
+                    'capacity' => $main['capacity'],
+                    'category_id' => $main['category_id'],
+                    'subcategory_id' => $main['subcategory_id'] ?? null,
+                    'location_type' => $main['location_type'],
+                    'base_fee' => $main['base_fee'],
+                    'rate_type' => $main['rate_type'],
+                    'status_id' => $main['status_id'],
                     'parent_facility_id' => null,
-                    'floor_level'        => $main['floor_level'] ?? null,
-                    'facility_code'      => $main['facility_code'] ?? null,
-                    'total_levels'       => $main['total_levels'] ?? null,
-                    'created_by'         => $main['created_by'],
+                    'floor_level' => $main['floor_level'] ?? null,
+                    'facility_code' => $main['facility_code'] ?? null,
+                    'total_levels' => $main['total_levels'] ?? null,
+                    'created_by' => $main['created_by'],
                 ]);
 
                 $container->departments()->attach($main['departments']);
@@ -678,28 +697,28 @@ class FacilityController extends Controller
                         : $main['departments']; // inherit from container
 
                     $createdRoom = Facility::create([
-                        'facility_name'      => $room['facility_name'],
-                        'facility_role'      => 'Room',
-                        'description'        => $room['description'] ?? null,
-                        'location_note'      => $room['location_note'] ?? null,
-                        'capacity'           => $room['capacity'],
-                        'category_id'        => $room['category_id'],
-                        'subcategory_id'     => $room['subcategory_id'] ?? null,
-                        'location_type'      => $room['location_type'],
-                        'base_fee'           => $room['base_fee'],
-                        'rate_type'          => $room['rate_type'],
-                        'status_id'          => $room['status_id'],
+                        'facility_name' => $room['facility_name'],
+                        'facility_role' => 'Room',
+                        'description' => $room['description'] ?? null,
+                        'location_note' => $room['location_note'] ?? null,
+                        'capacity' => $room['capacity'],
+                        'category_id' => $room['category_id'],
+                        'subcategory_id' => $room['subcategory_id'] ?? null,
+                        'location_type' => $room['location_type'],
+                        'base_fee' => $room['base_fee'],
+                        'rate_type' => $room['rate_type'],
+                        'status_id' => $room['status_id'],
                         'parent_facility_id' => $container->facility_id,
-                        'floor_level'        => $room['floor_level'] ?? null,
-                        'facility_code'      => $room['facility_code'] ?? null,
-                        'total_levels'       => $room['total_levels'] ?? null,
-                        'created_by'         => $main['created_by'],
+                        'floor_level' => $room['floor_level'] ?? null,
+                        'facility_code' => $room['facility_code'] ?? null,
+                        'total_levels' => $room['total_levels'] ?? null,
+                        'created_by' => $main['created_by'],
                     ]);
 
                     $createdRoom->departments()->attach($roomDepartments);
 
                     $createdRooms[] = [
-                        'facility_id'   => $createdRoom->facility_id,
+                        'facility_id' => $createdRoom->facility_id,
                         'facility_name' => $createdRoom->facility_name,
                     ];
                 }
@@ -709,18 +728,18 @@ class FacilityController extends Controller
 
             \Log::info('Batch facility creation succeeded', [
                 'container_id' => $result['container']->facility_id,
-                'room_count'   => count($result['rooms']),
-                'created_by'   => $main['created_by'],
+                'room_count' => count($result['rooms']),
+                'created_by' => $main['created_by'],
             ]);
 
             return response()->json([
                 'message' => 'Facility and rooms created successfully!',
-                'data'    => [
-                    'facility_id'   => $result['container']->facility_id,
+                'data' => [
+                    'facility_id' => $result['container']->facility_id,
                     'facility_name' => $result['container']->facility_name,
                     'facility_role' => 'Container',
-                    'rooms'         => $result['rooms'],
-                    'departments'   => $result['container']->departments,
+                    'rooms' => $result['rooms'],
+                    'departments' => $result['container']->departments,
                 ],
             ], 201);
 
@@ -728,14 +747,14 @@ class FacilityController extends Controller
             throw $e;
         } catch (\Exception $e) {
             \Log::error('Error in batch facility creation', [
-                'error'        => $e->getMessage(),
-                'trace'        => $e->getTraceAsString(),
+                'error' => $e->getMessage(),
+                'trace' => $e->getTraceAsString(),
                 'request_data' => $request->except(['password', 'token']),
             ]);
 
             return response()->json([
                 'message' => 'Failed to create facility batch',
-                'error'   => $e->getMessage(),
+                'error' => $e->getMessage(),
             ], 500);
         }
     }
@@ -759,7 +778,9 @@ class FacilityController extends Controller
 
         $data = $request->validate([
             'facility_name' => [
-                'required', 'string', 'max:50',
+                'required',
+                'string',
+                'max:50',
                 function ($attribute, $value, $fail) use ($id) {
                     if (Facility::whereRaw('LOWER(facility_name) = ?', [mb_strtolower($value)])->where('facility_id', '!=', $id)->exists()) {
                         $fail('Facility name is already taken.');
@@ -767,7 +788,9 @@ class FacilityController extends Controller
                 }
             ],
             'facility_code' => [
-                'nullable', 'string', 'max:20',
+                'nullable',
+                'string',
+                'max:20',
                 function ($attribute, $value, $fail) use ($id) {
                     if ($value && Facility::whereRaw('LOWER(facility_code) = ?', [mb_strtolower($value)])->where('facility_id', '!=', $id)->exists()) {
                         $fail('Facility code is already taken.');
@@ -1126,7 +1149,7 @@ class FacilityController extends Controller
         }
     }
 
-        /**
+    /**
      * Category tree for the Venues tab.
      * Returns every category + its subcategories. Empty categories are
      * intentionally included — the catalog UI handles "no results" itself.
@@ -1153,15 +1176,15 @@ class FacilityController extends Controller
     private function categoryTree(): array
     {
         return \App\Models\LookupTables\FacilityCategory::with([
-                'subcategories' => fn($q) => $q->orderBy('subcategory_name'),
-            ])
+            'subcategories' => fn($q) => $q->orderBy('subcategory_name'),
+        ])
             ->orderBy('category_name')
             ->get()
             ->map(fn($c) => [
-                'category_id'   => $c->category_id,
+                'category_id' => $c->category_id,
                 'category_name' => $c->category_name,
                 'subcategories' => $c->subcategories->map(fn($s) => [
-                    'subcategory_id'   => $s->subcategory_id,
+                    'subcategory_id' => $s->subcategory_id,
                     'subcategory_name' => $s->subcategory_name,
                 ])->values()->toArray(),
             ])
@@ -1169,7 +1192,7 @@ class FacilityController extends Controller
             ->toArray();
     }
 
-        /**
+    /**
      * Global fuzzy search across ALL facilities regardless of role.
      * Matches facility_name OR facility_code (ILIKE). Non-sensitive fields only.
      * Capped at 20 results for overlay rendering.
@@ -1195,11 +1218,11 @@ class FacilityController extends Controller
         $formatted = $results->map(function ($f) {
             $primary = $f->images->firstWhere('image_type', 'Primary') ?? $f->images->first();
             return [
-                'facility_id'          => $f->facility_id,
-                'facility_name'        => $f->facility_name,
-                'facility_code'        => $f->facility_code,
-                'facility_role'        => $f->facility_role,
-                'thumbnail'            => $primary?->image_url,
+                'facility_id' => $f->facility_id,
+                'facility_name' => $f->facility_name,
+                'facility_code' => $f->facility_code,
+                'facility_role' => $f->facility_role,
+                'thumbnail' => $primary?->image_url,
                 'parent_facility_name' => $f->parentFacility?->facility_name,
             ];
         })->values();

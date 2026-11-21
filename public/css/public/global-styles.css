@@ -105,13 +105,13 @@ body {
 }
 
 .btn-outline-secondary {
-    color: #6c757d !important;
-    border-color: #dee2e6 !important;
-    background-color: #fff !important;
+    color: #725400 !important;
+    border-color: #ffdd80 !important;
+    background-color: #ffdd80 !important;
 }
 
 .btn-outline-secondary:hover {
-    background-color: #f8f9fa !important;
-    border-color: #ced4da !important;
-    color: #495057 !important;
+    background-color: #ffe293 !important;
+    border-color: #ffe293 !important;
+    color: #725400 !important;
 }

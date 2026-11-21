@@ -88,6 +88,7 @@ Route::get('/equipment-details/{id}', [EquipmentController::class, 'getEquipment
 Route::get('/facility-categories/venues', [FacilityController::class, 'categoriesForVenues']);
 Route::get('/facility-categories/rooms',  [FacilityController::class, 'categoriesForRooms']);
 Route::get('/facilities/global-search', [FacilityController::class, 'globalSearch']);
+Route::get('/equipment/global-search', [EquipmentController::class, 'globalSearch']);
 
 // ---------------- Calendar Events ---------------- //
 Route::get('/requisition-forms/calendar-events', [CalendarEventsController::class, 'getCalendarEvents']);

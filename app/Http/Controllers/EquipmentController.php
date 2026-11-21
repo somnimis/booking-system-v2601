@@ -27,6 +27,8 @@ class EquipmentController extends Controller
                 'images'
             ]);
 
+            $query->whereHas('status', fn($q) => $q->where('status_name', '!=', 'Hidden'));
+
             if ($request->has('search') && !empty($request->search)) {
                 $search = $request->search;
                 $query->whereHas('items', function ($q) use ($search) {
@@ -110,6 +112,40 @@ class EquipmentController extends Controller
             \Log::error('Error fetching equipment details', ['error' => $e->getMessage()]);
             return response()->json(['success' => false, 'message' => 'Failed to fetch equipment details'], 500);
         }
+    }
+
+        /**
+     * Global fuzzy search for equipment.
+     * Matches equipment_name only (ILIKE). Non-sensitive fields only.
+     * Capped at 20 results for overlay rendering.
+     */
+    public function globalSearch(Request $request): JsonResponse
+    {
+        $q = trim((string) $request->input('q', ''));
+        if ($q === '') {
+            return response()->json(['data' => []]);
+        }
+
+        $like = "%{$q}%";
+
+        $results = Equipment::with(['images'])
+            ->where('equipment_name', 'ILIKE', $like)
+            ->orderBy('equipment_name')
+            ->limit(20)
+            ->get();
+
+        $formatted = $results->map(function ($e) {
+            // Adjust 'images' to match your actual Equipment relation name if different.
+            $primary = $e->images->firstWhere('image_type', 'Primary') ?? $e->images->first();
+            
+            return [
+                'equipment_id' => $e->equipment_id,
+                'equipment_name' => $e->equipment_name,
+                'thumbnail' => $primary?->image_url,
+            ];
+        })->values();
+
+        return response()->json(['data' => $formatted]);
     }
 
     // ----- EQUIPMENT MANAGEMENT SECTION ----- //
