@@ -121,8 +121,11 @@ body {
   flex-grow: 1;
 }
 
+/* Wider catalog wrapper — spans viewport with breathing-room padding.
+   clamp() keeps it tight on small screens and airy on ultrawide. */
 .main-catalog-section .container {
-  max-width: 1200px;
+  max-width: 100%;
+  padding-inline: clamp(12px, 2vw, 24px)
 }
 
 /* ── Sidebar ── */
@@ -400,6 +403,17 @@ body {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 1.25rem;
+}
+
+/* XL+ → 4 across, tighter gap, taller image to hold aspect ratio. */
+@media (min-width: 1200px) {
+  .grid-layout {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 1rem;
+  }
+  .grid-layout .catalog-card-img {
+    height: 210px;
+  }
 }
 
 .grid-layout .catalog-card {
@@ -965,7 +979,7 @@ body {
    RESPONSIVE
    ============================================================ */
 
-/* Tablet (≤1199px) */
+/* Tablet (≤1199px) — 3-across grid (was 2; the 4-col breakpoint now owns XL). */
 @media (max-width: 1199.98px) {
   .catalog-type-tabs {
     width: 100%;
@@ -980,7 +994,7 @@ body {
   }
 
   .grid-layout {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(3, 1fr);
   }
 }
 
@@ -988,7 +1002,7 @@ body {
 @media (max-width: 991px) {
   .grid-layout {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    grid-template-columns: repeat(2, 1fr);
     gap: 1rem;
   }
 
