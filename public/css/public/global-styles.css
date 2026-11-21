@@ -103,3 +103,15 @@ body {
         background: var(--sk-c1);
     }
 }
+
+.btn-outline-secondary {
+    color: #6c757d !important;
+    border-color: #dee2e6 !important;
+    background-color: #fff !important;
+}
+
+.btn-outline-secondary:hover {
+    background-color: #f8f9fa !important;
+    border-color: #ced4da !important;
+    color: #495057 !important;
+}

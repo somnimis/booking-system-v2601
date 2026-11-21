@@ -324,6 +324,62 @@ class RequisitionFormController extends Controller
                 ], 422);
             }
 
+            // ── Availability gate ──
+            // Runs only if the user already has schedule info in session.
+            // Soft pre-check: the authoritative gate remains in submitForm().
+            $requestInfo = Session::get('request_info', []);
+            if (!empty($requestInfo['start_date']) && !empty($requestInfo['end_date'])) {
+                $window = [
+                    'start_date' => $requestInfo['start_date'],
+                    'end_date'   => $requestInfo['end_date'],
+                    'start_time' => $requestInfo['start_time'] ?? null,
+                    'end_time'   => $requestInfo['end_time']   ?? null,
+                    'all_day'    => (bool) ($requestInfo['all_day'] ?? false),
+                ];
+
+                if ($type === 'facility') {
+                    $conflicts = $this->availabilityChecker->checkFacilityAvailability(
+                        $id,
+                        $window['start_date'],
+                        $window['end_date'],
+                        $window['start_time'],
+                        $window['end_time'],
+                        $window['all_day']
+                    );
+                    if (!empty($conflicts)) {
+                        return response()->json([
+                            'success' => false,
+                            'message' => 'This facility is not available for your selected schedule.',
+                            'data'    => [
+                                'available' => false,
+                                'conflicts' => $conflicts,
+                            ],
+                        ], 422);
+                    }
+                } elseif ($type === 'equipment') {
+                    $result = $this->availabilityChecker->checkEquipmentAvailability(
+                        $id,
+                        $window['start_date'],
+                        $window['end_date'],
+                        $window['start_time'],
+                        $window['end_time'],
+                        $window['all_day']
+                    );
+                    if ((int) $result['available'] < (int) $quantity) {
+                        return response()->json([
+                            'success' => false,
+                            'message' => "Only {$result['available']} unit(s) available for your selected schedule.",
+                            'data'    => [
+                                'available'  => (int) $result['available'],
+                                'requested'  => (int) $quantity,
+                                'conflicts'  => $result['conflicts'] ?? [],
+                            ],
+                        ], 422);
+                    }
+                }
+
+            }
+
             if ($type === 'facility') {
                 $item = Facility::with(['images', 'category', 'status'])->find($id);
             } elseif ($type === 'equipment') {

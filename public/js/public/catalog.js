@@ -35,11 +35,11 @@ class BookingCatalog {
             defaultLayout: config.defaultLayout || "grid",
             apiEndpoints: config.apiEndpoints || {
                 venues: {
-                    items: "/api/facilities/venues",
+                    items: "/api/facilities",
                     categories: "/api/facility-categories/venues",
                 },
                 rooms: {
-                    items: "/api/facilities/rooms",
+                    items: "/api/facilities",
                     categories: "/api/facility-categories/rooms",
                 },
                 equipment: {
@@ -88,6 +88,9 @@ class BookingCatalog {
             if (tabBtn) tabBtn.classList.add("active");
         }
 
+        // Apply tab-scoped visibility (category hidden on rooms, building shown).
+        this.applyTabVisibility();
+
         await this.loadCategories();
         await this.loadCatalogData();
         await this.loadFormStatuses();
@@ -118,7 +121,17 @@ class BookingCatalog {
             filterDropdown: document.getElementById(
                 this.config.filterDropdownId,
             ),
+            roomsBreadcrumbRow: document.getElementById("roomsBreadcrumbRow"),
+            roomsBackBtn: document.getElementById("roomsBackBtn"),
+            roomsBreadcrumb: document.getElementById("roomsBreadcrumb"),
+            globalSearchOverlay: document.getElementById("globalSearchOverlay"),
+            globalSearchResults: document.getElementById("globalSearchResults"),
+            closeSearchOverlayBtn: document.getElementById("closeSearchOverlayBtn"),
         };
+
+        // Rooms drill-down state: null = container preview, else container ID.
+        this.activeContainerId = null;
+        this.activeContainerName = null;
     }
 
     setInitialUI() {
@@ -189,16 +202,13 @@ class BookingCatalog {
         });
 
         // Check availability
-        this.elements.catalogItemsContainer.addEventListener(
-            "click",
-            async (e) => {
-                const button = e.target.closest(".check-availability-btn");
-                if (button) {
-                    e.preventDefault();
-                    this.showFacilityAvailability(button);
-                }
-            },
-        );
+        this.elements.catalogItemsContainer.addEventListener('click', async (e) => {
+            const button = e.target.closest('.check-availability-btn');
+            if (button) {
+                e.preventDefault();
+                await this.openAvailabilityStrip(button);
+            }
+        });
 
         // Filters
         document
@@ -236,6 +246,35 @@ class BookingCatalog {
                 this.fetchSelectedItems();
             }
         });
+
+        // Rooms drill-down: back button
+        if (this.elements.roomsBackBtn) {
+            this.elements.roomsBackBtn.addEventListener("click", () => {
+                this.resetToBuildingPreview();
+            });
+        }
+
+        // Search overlay: close/clear
+        if (this.elements.closeSearchOverlayBtn) {
+            this.elements.closeSearchOverlayBtn.addEventListener("click", () => {
+                this.clearSearch();
+                this.hideSearchOverlay();
+            });
+        }
+    }
+
+    /**
+     * Single source of truth for tab-scoped sidebar visibility.
+     * Called from init() (page refresh) and switchCatalogType() (user click).
+     */
+    applyTabVisibility() {
+        const buildingCard = document.getElementById("buildingFilterCard");
+        if (buildingCard)
+            buildingCard.style.display = this.catalogType === "rooms" ? "block" : "none";
+
+        const categoryCard = this.elements.categoryFilterList?.closest(".sidebar-card");
+        if (categoryCard)
+            categoryCard.style.display = this.catalogType === "rooms" ? "none" : "block";
     }
 
     async switchCatalogType(type) {
@@ -262,10 +301,15 @@ class BookingCatalog {
             tab.classList.toggle("active", tab.dataset.type === type);
         });
 
-        // Show/hide building filter card for rooms
-        const buildingCard = document.getElementById("buildingFilterCard");
-        if (buildingCard)
-            buildingCard.style.display = type === "rooms" ? "block" : "none";
+        // Tab-scoped sidebar visibility (single source of truth).
+        this.applyTabVisibility();
+
+        // Reset drill-down state on any tab switch
+        this.activeContainerId = null;
+        this.activeContainerName = null;
+        this.hideSearchOverlay();
+        const allRadio = document.getElementById("buildingAll");
+        if (allRadio) allRadio.checked = true;
 
         // Reload categories for the new tab
         await this.loadCategories();
@@ -291,31 +335,49 @@ class BookingCatalog {
             document.getElementById("buildingFilterList");
         if (!buildingFilterList) return;
 
+        // Container buildings — role-scoped via the existing dropdown endpoint.
         const response = await this.fetchData(
-            "/api/facilities/parent-buildings-for-rooms",
+            "/api/facilities/dropdown?role=container&per_page=100",
         );
         const buildings = response.data || [];
 
-        buildingFilterList.innerHTML =
-            buildings.length === 0
-                ? '<div class="text-muted small">No buildings available</div>'
-                : buildings
-                      .map(
-                          (building) => `
-                <div class="form-check mb-1">
-                    <input class="form-check-input building-filter" type="checkbox" 
-                           id="building${building.facility_id}" value="${building.facility_id}">
-                    <label class="form-check-label small" for="building${building.facility_id}">
-                        ${building.facility_name}
-                        ${building.facility_code ? `<span class="text-muted">(${building.facility_code})</span>` : ""}
-                    </label>
-                </div>
-            `,
-                      )
-                      .join("");
+        const allRow = `
+            <div class="form-check mb-1">
+                <input class="form-check-input building-filter" type="radio"
+                       name="buildingFilter" id="buildingAll" value="" checked>
+                <label class="form-check-label small" for="buildingAll">All Buildings</label>
+            </div>`;
 
-        document.querySelectorAll(".building-filter").forEach((cb) => {
-            cb.addEventListener("change", () => this.filterAndRenderItems());
+        const rows = buildings.map((b) => `
+            <div class="form-check mb-1">
+                <input class="form-check-input building-filter" type="radio"
+                       name="buildingFilter" id="building${b.facility_id}"
+                       value="${b.facility_id}" data-name="${this.escapeHtml(b.facility_name)}">
+                <label class="form-check-label small" for="building${b.facility_id}">
+                    ${b.facility_name}
+                    ${b.facility_code ? `<span class="text-muted">(${b.facility_code})</span>` : ""}
+                </label>
+            </div>`).join("");
+
+        buildingFilterList.innerHTML = buildings.length === 0
+            ? '<div class="text-muted small">No buildings available</div>'
+            : allRow + rows;
+
+        // Single-select: choosing a building jumps straight to its rooms.
+        document.querySelectorAll(".building-filter").forEach((radio) => {
+            radio.addEventListener("change", () => {
+                if (!radio.checked) return;
+                const id = radio.value;
+                if (!id) {
+                    // "All Buildings" → back to preview
+                    this.resetToBuildingPreview();
+                    return;
+                }
+                this.activeContainerId = id;
+                this.activeContainerName = radio.dataset.name || "";
+                this.currentPage = 1;
+                this.loadCatalogData();
+            });
         });
     }
 
@@ -326,18 +388,14 @@ class BookingCatalog {
         container.innerHTML = `
             <div class="category-item">
                 <div class="form-check">
-                    <input class="form-check-input category-filter" type="checkbox" id="allCategories" value="All" checked disabled>
+                    <input class="form-check-input category-filter" type="radio"
+                           name="categoryFilter" id="allCategories" value="" checked>
                     <label class="form-check-label" for="allCategories">All Categories</label>
                 </div>
             </div>
         `;
 
-        let categories = this.itemCategories;
-        if (this.catalogType === "rooms") {
-            categories = this.itemCategories.filter(
-                (c) => c.category_id === 2 || c.category_id === 3,
-            );
-        }
+        const categories = this.itemCategories;
 
         categories.forEach((category) => {
             const hasSubcats = category.subcategories?.length > 0;
@@ -345,8 +403,8 @@ class BookingCatalog {
                 <div class="category-item" data-category-id="${category.category_id}">
                     <div class="form-check d-flex justify-content-between align-items-center">
                         <div>
-                            <input class="form-check-input category-filter" type="checkbox" 
-                                   id="category${category.category_id}" value="${category.category_id}">
+                            <input class="form-check-input category-filter" type="radio"
+                                   name="categoryFilter" id="category${category.category_id}" value="${category.category_id}">
                             <label class="form-check-label" for="category${category.category_id}">${category.category_name}</label>
                         </div>
                         ${hasSubcats ? '<i class="bi bi-chevron-up toggle-arrow" style="cursor:pointer"></i>' : ""}
@@ -359,8 +417,8 @@ ${
             .map(
                 (sub) => `
             <div class="form-check">
-                <input class="form-check-input subcategory-filter" type="checkbox" 
-                       id="subcategory${sub.subcategory_id}" value="${sub.subcategory_id}" 
+                <input class="form-check-input subcategory-filter" type="radio"
+                       name="subcategoryFilter" id="subcategory${sub.subcategory_id}" value="${sub.subcategory_id}"
                        data-category="${category.category_id}">
                 <label class="form-check-label small" for="subcategory${sub.subcategory_id}">
                     ${sub.subcategory_name}
@@ -377,7 +435,6 @@ ${
             `;
             container.insertAdjacentHTML("beforeend", categoryHtml);
 
-            // Setup toggle for subcategories
             const toggleArrow = container.querySelector(
                 `[data-category-id="${category.category_id}"] .toggle-arrow`,
             );
@@ -402,91 +459,36 @@ ${
     }
 
     setupCategoryEvents() {
-        const allCategories = document.getElementById("allCategories");
-        const categoryCheckboxes = document.querySelectorAll(
-            ".category-filter:not(#allCategories)",
-        );
-        const subcategoryCheckboxes = document.querySelectorAll(
-            ".subcategory-filter",
-        );
-
-        const updateAllCategories = () => {
-            if (!allCategories) return;
-            const anyChecked =
-                [...categoryCheckboxes].some((cb) => cb.checked) ||
-                [...subcategoryCheckboxes].some((cb) => cb.checked);
-            allCategories.checked = !anyChecked;
-            allCategories.disabled = anyChecked;
-        };
-
-        // Category checkbox logic
-        categoryCheckboxes.forEach((cb) => {
-            cb.addEventListener("change", () => {
-                const catId = cb.value;
-                const relatedSubs = [...subcategoryCheckboxes].filter(
-                    (sub) => sub.dataset.category === catId,
+        // Radios handle mutual exclusion natively — just reset conflicting
+        // subcategory selection when a category changes, then reload.
+        document.querySelectorAll(".category-filter").forEach((radio) => {
+            radio.addEventListener("change", () => {
+                if (!radio.checked) return;
+                // Clear all subcategory selections when switching category.
+                document.querySelectorAll(".subcategory-filter").forEach(
+                    (sub) => (sub.checked = false),
                 );
-
-                if (cb.checked) {
-                    relatedSubs.forEach((sub) => (sub.checked = true));
-                } else {
-                    relatedSubs.forEach((sub) => (sub.checked = false));
-                }
-
-                updateAllCategories();
                 this.filterAndRenderItems();
             });
         });
 
-        // Subcategory checkbox logic
-        subcategoryCheckboxes.forEach((sub) => {
-            sub.addEventListener("change", () => {
-                const catId = sub.dataset.category;
-                const parentCategory = [...categoryCheckboxes].find(
-                    (cb) => cb.value === catId,
-                );
-                const siblings = [...subcategoryCheckboxes].filter(
-                    (s) => s.dataset.category === catId,
-                );
-                const allSiblingsChecked =
-                    siblings.length > 0 && siblings.every((s) => s.checked);
-
-                if (parentCategory) {
-                    parentCategory.checked = allSiblingsChecked;
-                }
-
-                updateAllCategories();
+        document.querySelectorAll(".subcategory-filter").forEach((radio) => {
+            radio.addEventListener("change", () => {
+                if (!radio.checked) return;
+                // Clear parent category + all-categories to avoid mixed intent.
+                document
+                    .querySelectorAll(".category-filter")
+                    .forEach((cat) => (cat.checked = false));
                 this.filterAndRenderItems();
             });
         });
-
-        // All Categories logic
-        if (allCategories) {
-            allCategories.addEventListener("change", () => {
-                if (allCategories.checked) {
-                    categoryCheckboxes.forEach((cb) => (cb.checked = false));
-                    subcategoryCheckboxes.forEach(
-                        (sub) => (sub.checked = false),
-                    );
-                    this.filterAndRenderItems();
-                }
-            });
-        }
     }
 
     getSelectedFilters() {
-        const categories = [
-            ...document.querySelectorAll(".category-filter:checked"),
-        ]
-            .filter((cb) => cb.id !== "allCategories")
-            .map((cb) => cb.value);
-        const subcategories = [
-            ...document.querySelectorAll(".subcategory-filter:checked"),
-        ].map((cb) => cb.value);
-        const buildings = [
-            ...document.querySelectorAll(".building-filter:checked"),
-        ].map((cb) => cb.value);
-        return { categories, subcategories, buildings };
+        const category = document.querySelector(".category-filter:checked")?.value || "";
+        const subcategory = document.querySelector(".subcategory-filter:checked")?.value || "";
+        const building = document.querySelector(".building-filter:checked")?.value || "";
+        return { category, subcategory, building };
     }
 
     async loadCatalogData() {
@@ -500,13 +502,23 @@ ${
             }
 
             const api = this.config.apiEndpoints[this.catalogType];
-            const { categories, subcategories, buildings } =
-                this.getSelectedFilters();
+            const { category, subcategory, building } = this.getSelectedFilters();
 
             const params = new URLSearchParams({
                 page: this.currentPage,
                 per_page: this.config.itemsPerPage,
             });
+
+            // Role + drill-down resolution for Rooms tab.
+            if (this.catalogType === "venues") params.append("role", "Venue");
+            if (this.catalogType === "rooms") {
+                if (this.activeContainerId) {
+                    params.append("role", "Room");
+                    params.append("parent_facility_id", this.activeContainerId);
+                } else {
+                    params.append("role", "Container");
+                }
+            }
 
             if (this.searchQuery) params.append("search", this.searchQuery);
             if (this.statusFilter !== "All")
@@ -515,10 +527,9 @@ ${
                     this.statusFilter === "Available" ? 1 : 2,
                 );
 
-            categories.forEach((c) => params.append("categories[]", c));
-            subcategories.forEach((s) => params.append("subcategories[]", s));
-            if (this.catalogType === "rooms")
-                buildings.forEach((b) => params.append("buildings[]", b));
+            if (category) params.append("category", category);
+            if (subcategory) params.append("subcategory", subcategory);
+            if (building) params.append("building", building);
 
             const response = await this.fetchData(
                 `${api.items}?${params.toString()}`,
@@ -584,6 +595,8 @@ ${
         container.classList.remove("grid-layout", "list-layout");
         container.classList.add(`${this.currentLayout}-layout`);
 
+        this.renderRoomsBreadcrumb();
+
         if (!this.allItems.length) {
             let icon = "bi-building";
             if (this.catalogType === "rooms") icon = "bi-door-open";
@@ -614,6 +627,64 @@ ${
                     this.showItemDetails(id);
                 });
             });
+
+        // View Rooms button → drill into the container's rooms
+        document.querySelectorAll(".view-rooms-btn").forEach((btn) => {
+            btn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                this.activeContainerId = btn.dataset.id;
+                this.activeContainerName = btn.dataset.name || "";
+                this.currentPage = 1;
+                this.loadCatalogData();
+            });
+        });
+    }
+
+        /**
+     * Show/hide breadcrumb + back button for the Rooms drill-down.
+     * Visible only on Rooms tab AND when inside a container.
+     */
+    /**
+     * Exit drill-down → back to container preview.
+     * Also clears the building radio so it can't filter the preview by
+     * a parent_facility_id that no Container matches.
+     */
+    resetToBuildingPreview() {
+        this.activeContainerId = null;
+        this.activeContainerName = null;
+        this.currentPage = 1;
+
+        // Reset building filter back to "All Buildings".
+        const allRadio = document.getElementById("buildingAll");
+        if (allRadio) allRadio.checked = true;
+
+        this.loadCatalogData();
+    }
+
+    renderRoomsBreadcrumb() {
+        const row = this.elements.roomsBreadcrumbRow;
+        const crumb = this.elements.roomsBreadcrumb;
+        if (!row || !crumb) return;
+
+        const insideContainer = this.catalogType === "rooms" && this.activeContainerId;
+
+        if (!insideContainer) {
+            row.classList.add("d-none");
+            row.classList.remove("d-flex");
+            return;
+        }
+
+        row.classList.remove("d-none");
+        row.classList.add("d-flex", "flex-nowrap");
+        crumb.innerHTML = `
+            <li class="breadcrumb-item"><a href="#" data-crumb="root">All Buildings</a></li>
+            <li class="breadcrumb-item active" aria-current="page">${this.escapeHtml(this.activeContainerName || "")}</li>`;
+
+        // Clicking "All Buildings" returns to preview.
+        crumb.querySelector('[data-crumb="root"]').addEventListener("click", (e) => {
+            e.preventDefault();
+            this.resetToBuildingPreview();
+        });
     }
 
     renderGridCard(item) {
@@ -632,23 +703,32 @@ ${
                 <img src="${image}" class="catalog-card-img" onerror="this.src='https://res.cloudinary.com/dn98ntlkd/image/upload/v1759850278/t4fyv56wog6pglhwvwtn.png'">
                 <div class="catalog-card-details">
                     <h5 data-id="${id}" title="${name}">${this.truncateText(name, 18)}</h5>
-                    <span class="status-banner" style="background-color: ${item.status.color_code}">${item.status.status_name}</span>
+                    <span class="status-banner" style="background-color: ${item.status?.color_code || '#6c757d'}">${item.status?.status_name || 'Unknown'}</span>
                     <div class="catalog-card-meta">
                         ${
                             isEquipment
                                 ? `<span><i class="bi bi-tags-fill"></i> ${item.category.category_name}</span>
                              <span><i class="bi bi-box-seam"></i> ${item.available_quantity}/${item.total_quantity} available</span>`
-                                : `<span><i class="bi bi-people-fill"></i> ${item.capacity || "N/A"}</span>
-                             <span><i class="bi bi-tags-fill"></i> ${item.subcategory?.subcategory_name || item.category.category_name}</span>
-                             ${buildingInfo}`
+                                : (this.catalogType === "rooms" && item.facility_role === "Container"
+                                    ? `<span><i class="bi bi-door-open-fill"></i> ${item.child_facilities_count ?? 0} rooms</span>
+                                       <span><i class="bi bi-tags-fill"></i> ${item.category?.category_name || "Uncategorized"}</span>`
+                                    : `<span><i class="bi bi-people-fill"></i> ${item.capacity || "N/A"}</span>
+                                       <span><i class="bi bi-tags-fill"></i> ${item.subcategory?.subcategory_name || item.category?.category_name || ""}</span>
+                                       ${buildingInfo}`)
                         }
                     </div>
                     <p class="facility-description" title="${item.description || ""}">${this.truncateText(item.description || "No description available", 100)}</p>
-                    <div class="catalog-card-fee"><i class="bi bi-cash-stack"></i> ₱${parseFloat(item.base_fee).toLocaleString()} (${item.rate_type})</div>
+                    ${item.facility_role === "Container"
+                        ? ""
+                        : `<div class="catalog-card-fee"><i class="bi bi-cash-stack"></i> ₱${parseFloat(item.base_fee || 0).toLocaleString()} (${item.rate_type})</div>`}
                 </div>
                 <div class="catalog-card-actions">
-                    ${isEquipment ? this.getEquipmentActions(item) : this.getFacilityActions(item)}
-                    ${this.getCheckAvailabilityBtn(item, id, name, image)}
+                    ${
+                        item.facility_role === "Container"
+                            ? `<button type="button" class="btn btn-primary view-rooms-btn form-action-btn" data-id="${id}" data-name="${this.escapeHtml(name)}"><i class="bi bi-door-open me-1"></i> View Rooms</button>`
+                            : `${isEquipment ? this.getEquipmentActions(item) : this.getFacilityActions(item)}
+                               ${this.getCheckAvailabilityBtn(item, id, name, image)}`
+                    }
                 </div>
             </div>
         `;
@@ -670,7 +750,7 @@ ${
                 <div class="catalog-card-details">
                     <div class="d-flex justify-content-between align-items-center mb-2">
                         <h5 data-id="${id}" title="${name}">${this.truncateText(name, 30)}</h5>
-                        <span class="status-banner" style="background-color: ${item.status.color_code}">${item.status.status_name}</span>
+                        <span class="status-banner" style="background-color: ${item.status?.color_code || '#6c757d'}">${item.status?.status_name || 'Unknown'}</span>
                     </div>
                     <div class="catalog-card-meta">
                         ${
@@ -685,9 +765,11 @@ ${
                     <p class="facility-description" title="${item.description || ""}">${this.truncateText(item.description || "No description available", 150)}</p>
                 </div>
                 <div class="catalog-card-actions">
-                    <div class="catalog-card-fee mb-2 text-center"><i class="bi bi-cash-stack"></i> ₱${parseFloat(item.base_fee).toLocaleString()} (${item.rate_type})</div>
-                    ${isEquipment ? this.getEquipmentActions(item) : this.getFacilityActions(item)}
-                    ${this.getCheckAvailabilityBtn(item, id, name, image)}
+                    ${item.facility_role === "Container"
+                        ? `<button type="button" class="btn btn-primary view-rooms-btn form-action-btn mb-2" data-id="${id}" data-name="${this.escapeHtml(name)}"><i class="bi bi-door-open me-1"></i> View Rooms</button>`
+                        : `<div class="catalog-card-fee mb-2 text-center"><i class="bi bi-cash-stack"></i> ₱${parseFloat(item.base_fee || 0).toLocaleString()} (${item.rate_type})</div>
+                           ${isEquipment ? this.getEquipmentActions(item) : this.getFacilityActions(item)}
+                           ${this.getCheckAvailabilityBtn(item, id, name, image)}`}
                 </div>
             </div>
         `;
@@ -720,7 +802,9 @@ ${
     }
 
     getFacilityActions(item) {
-        const isUnavailable = item.status.status_id === 2;
+        // Container preview cards are navigation-only — no add/remove.
+        if (item.facility_role === "Container") return "";
+        const isUnavailable = item.status?.status_id === 2;
         const isSelected = this.selectedItems.some(
             (s) =>
                 s.type === "facility" &&
@@ -735,6 +819,7 @@ ${
     }
 
     getCheckAvailabilityBtn(item, id, name, image) {
+        if (item.facility_role === "Container") return "";
         const isEquipment = this.catalogType === "equipment";
         let additionalData = "";
         if (isEquipment) {
@@ -1018,14 +1103,75 @@ ${
         if (this.config.onItemRemoved) this.config.onItemRemoved(id, type);
     }
 
-    performSearch() {
-        this.searchQuery = this.elements.searchInput?.value.trim() || "";
+    /**
+     * Global fuzzy search → rendered in the overlay. Bypasses tab/role filters.
+     */
+    async performSearch() {
+        const q = this.elements.searchInput?.value.trim() || "";
+        this.searchQuery = q;
+
         if (this.elements.clearSearchBtn)
-            this.elements.clearSearchBtn.style.display = this.searchQuery
-                ? "block"
-                : "none";
-        this.currentPage = 1;
-        this.loadCatalogData();
+            this.elements.clearSearchBtn.style.display = q ? "block" : "none";
+
+        if (!q) {
+            this.hideSearchOverlay();
+            return;
+        }
+
+        try {
+            const response = await this.fetchData(
+                `/api/facilities/global-search?q=${encodeURIComponent(q)}`,
+            );
+            this.renderSearchOverlay(response.data || []);
+        } catch (err) {
+            console.error("Global search failed:", err);
+            this.showToast("Search failed. Try again.", "error");
+        }
+    }
+
+    renderSearchOverlay(results) {
+        const overlay = this.elements.globalSearchOverlay;
+        const list = this.elements.globalSearchResults;
+        if (!overlay || !list) return;
+
+        overlay.classList.remove("d-none");
+
+        if (!results.length) {
+            list.innerHTML = `<div class="list-group-item text-muted">No matches found.</div>`;
+            return;
+        }
+
+        list.innerHTML = results.map((r) => {
+            const thumb = r.thumbnail || "https://res.cloudinary.com/dn98ntlkd/image/upload/v1759850278/t4fyv56wog6pglhwvwtn.png";
+            const meta = r.parent_facility_name
+                ? `Room · ${this.escapeHtml(r.parent_facility_name)}`
+                : this.escapeHtml(r.facility_role);
+            return `
+                <a href="#" class="list-group-item list-group-item-action d-flex gap-3 align-items-center search-result-item"
+                   data-id="${r.facility_id}" data-role="${this.escapeHtml(r.facility_role)}">
+                    <img src="${thumb}" style="width:48px;height:48px;object-fit:cover;border-radius:6px;">
+                    <div class="flex-grow-1">
+                        <div class="fw-semibold">${this.escapeHtml(r.facility_name)}</div>
+                        <div class="text-muted small">${meta}</div>
+                    </div>
+                    <i class="bi bi-arrow-right text-muted"></i>
+                </a>`;
+        }).join("");
+
+        list.querySelectorAll(".search-result-item").forEach((item) => {
+            item.addEventListener("click", (e) => {
+                e.preventDefault();
+                const id = item.dataset.id;
+                window.location.href = `/facility/${id}`;
+            });
+        });
+    }
+
+    hideSearchOverlay() {
+        if (this.elements.globalSearchOverlay)
+            this.elements.globalSearchOverlay.classList.add("d-none");
+        if (this.elements.globalSearchResults)
+            this.elements.globalSearchResults.innerHTML = "";
     }
 
     clearSearch() {
@@ -1033,8 +1179,7 @@ ${
         this.searchQuery = "";
         if (this.elements.clearSearchBtn)
             this.elements.clearSearchBtn.style.display = "none";
-        this.currentPage = 1;
-        this.loadCatalogData();
+        this.hideSearchOverlay();
     }
 
     showItemDetails(itemId) {
@@ -1056,135 +1201,352 @@ ${
         }
     }
 
-    showFacilityAvailability(button) {
-        const itemId = button.dataset.itemId;
-        const itemType = button.dataset.itemType;
-        const itemName = button.dataset.itemName;
-        const itemImage = button.dataset.itemImage;
-        const itemCategory = button.dataset.itemCategory;
-        const itemStatus = button.dataset.itemStatus;
-        const itemStatusColor = button.dataset.itemStatusColor;
+    // ------------------------------------------------------------------
+    // Availability Strip Popover
+    // ------------------------------------------------------------------
 
-        // Prepare facility data for the calendar
-        let facilityData = {
-            id: itemId,
-            name: itemName,
-            image: itemImage,
-            category: itemCategory,
-            status: itemStatus,
-            statusColor: itemStatusColor,
-            type: itemType,
-        };
-
-        // Add additional data based on type
-        if (itemType === "equipment") {
-            facilityData.totalQuantity = button.dataset.itemAvailableQty;
-            facilityData.availableQuantity = button.dataset.itemAvailableQty;
-        } else {
-            facilityData.capacity = button.dataset.itemCapacity;
-            facilityData.fee = button.dataset.itemFee;
-            if (button.dataset.itemBuilding) {
-                facilityData.building = button.dataset.itemBuilding;
-            }
-        }
-
-        // Store original button content and show loading state
+    async openAvailabilityStrip(button) {
         const originalHtml = button.innerHTML;
-        button.classList.add("btn-loading");
+        button.classList.add('btn-loading');
         button.innerHTML =
-            '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span> Loading Calendar...';
+            '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span> Loading…';
         button.disabled = true;
 
-        // Function to remove loading state
-        const removeLoadingState = () => {
-            button.classList.remove("btn-loading");
-            button.innerHTML = originalHtml;
-            button.disabled = false;
-        };
+        try {
+            const item = {
+                id: parseInt(button.dataset.itemId, 10),
+                type: button.dataset.itemType,
+                name: button.dataset.itemName,
+                availableQty: parseInt(button.dataset.itemAvailableQty || 0, 10),
+                totalQty: parseInt(button.dataset.itemTotalQty || 0, 10),
+            };
 
-        // Listen for modal shown event to remove loading state
-        const modal = document.getElementById(
-            "singleFacilityAvailabilityModal",
-        );
-        const handleModalShown = () => {
-            removeLoadingState();
-            modal.removeEventListener("shown.bs.modal", handleModalShown);
-        };
+            const raw = await this.fetchWeekAvailability(item);
+            const days = this.reduceToWeek(raw, item);
+            const html = this.renderStrip(days, item);
 
-        if (modal) {
-            modal.addEventListener("shown.bs.modal", handleModalShown);
-        }
+            this.disposeExistingPopover(button);
 
-        // Check if calendar is available and use it
-        if (typeof window.showAvailabilityCalendar === "function") {
-            window.showAvailabilityCalendar(facilityData);
+            const popover = new bootstrap.Popover(button, {
+                html: true,
+                sanitize: false,
+                trigger: 'manual',
+                placement: 'bottom',
+                container: 'body',
+                customClass: 'avail-strip-popover',
+                content: html,
+            });
+            popover.show();
 
-            // Fallback timeout in case modal doesn't trigger shown event
+            // Wire interactions after Bootstrap injects the DOM.
             setTimeout(() => {
-                if (button.classList.contains("btn-loading")) {
-                    removeLoadingState();
-                    modal?.removeEventListener(
-                        "shown.bs.modal",
-                        handleModalShown,
-                    );
-                }
-            }, 3000);
-        } else {
-            // Fallback: dispatch event for calendar to initialize
-            console.warn("Calendar not ready, retrying...");
+                const popoverEl = document.querySelector('.avail-strip-popover');
+                if (popoverEl) this.attachStripBehavior(popoverEl, days, item, button);
+            }, 0);
 
-            // Set up a one-time listener for when calendar becomes available
-            const calendarReadyHandler = () => {
-                if (typeof window.showAvailabilityCalendar === "function") {
-                    window.showAvailabilityCalendar(facilityData);
-                    document.removeEventListener(
-                        "calendarReady",
-                        calendarReadyHandler,
-                    );
+            // Dispose only AFTER the hide transition finishes.
+            const onHidden = () => {
+                button.removeEventListener('hidden.bs.popover', onHidden);
+                document.removeEventListener('click', onOutsideClick);
+                popover.dispose();
+            };
+            const onOutsideClick = (e) => {
+                if (!button.contains(e.target) &&
+                    !e.target.closest('.avail-strip-popover')) {
+                    popover.hide();
                 }
             };
 
-            document.addEventListener("calendarReady", calendarReadyHandler);
-
-            // Dispatch event to trigger calendar initialization
-            const event = new CustomEvent("facilityAvailabilityRequested", {
-                detail: { facilityData },
-            });
-            document.dispatchEvent(event);
-
-            // Timeout fallback
-            setTimeout(() => {
-                document.removeEventListener(
-                    "calendarReady",
-                    calendarReadyHandler,
-                );
-                if (button.classList.contains("btn-loading")) {
-                    removeLoadingState();
-                    modal?.removeEventListener(
-                        "shown.bs.modal",
-                        handleModalShown,
-                    );
-                }
-                if (typeof window.showToast === "function") {
-                    window.showToast(
-                        "Calendar is loading, please try again in a moment.",
-                        "info",
-                        3000,
-                    );
-                }
-            }, 5000);
-
-            // Show a temporary loading message
-            if (typeof window.showToast === "function") {
-                window.showToast(
-                    "Loading availability calendar...",
-                    "info",
-                    2000,
-                );
-            }
+            button.addEventListener('hidden.bs.popover', onHidden);
+            setTimeout(() => document.addEventListener('click', onOutsideClick), 0);
+        } catch (err) {
+            console.error('Availability strip error:', err);
+            this.showToast('Could not load availability. Try again.', 'error');
+        } finally {
+            button.classList.remove('btn-loading');
+            button.innerHTML = originalHtml;
+            button.disabled = false;
         }
     }
 
+    disposeExistingPopover(button) {
+        const existing = bootstrap.Popover.getInstance(button);
+        if (existing) existing.dispose();
+        document.querySelectorAll('.avail-strip-popover').forEach((el) => el.remove());
+    }
+
+    async fetchWeekAvailability(item) {
+        const start = new Date();
+        const iso = (d) => {
+            const y = d.getFullYear();
+            const m = String(d.getMonth() + 1).padStart(2, '0');
+            const day = String(d.getDate()).padStart(2, '0');
+            return `${y}-${m}-${day}`;
+        };
+        const startIso = iso(start);
+        const endIso = iso(new Date(start.getTime() + 6 * 86400000));
+
+        if (item.type === 'equipment') {
+            return this.fetchData(
+                `/api/availability/equipment/${item.id}/week?start_date=${startIso}`,
+            );
+        }
+        return this.fetchData(
+            `/api/availability/events?start_date=${startIso}&end_date=${endIso}&facility_id=${item.id}`,
+        );
+    }
+
+    /**
+     * Normalize both endpoint responses to a common 7-day shape:
+     *   [{ date, status: 'free'|'partial'|'booked', bookedRanges: [], available?, total? }]
+     */
+    reduceToWeek(raw, item) {
+        const start = new Date();
+        start.setHours(0, 0, 0, 0);
+        const days = [];
+        for (let i = 0; i < 7; i++) {
+            const d = new Date(start);
+            d.setDate(start.getDate() + i);
+            const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            days.push({
+                date: iso,
+                status: 'free',
+                bookedRanges: [],
+                events: [],
+                available: null,
+                total: null,
+            });
+        }
+
+        const byDate = Object.fromEntries(days.map((d) => [d.date, d]));
+
+        if (item.type === 'equipment') {
+            (raw?.data?.days || []).forEach((row) => {
+                const day = byDate[row.date];
+                if (!day) return;
+                // Server already computed status + bookedRanges — just copy.
+                day.status = row.status ?? 'free';
+                day.bookedRanges = row.bookedRanges ?? [];
+                day.available = row.available ?? 0;
+                day.total = item.totalQty || 0;
+
+                // Populate event cards for this day.
+                (row.conflicts || []).forEach((c) => {
+                    const sched = c.schedule || {};
+                    day.events.push({
+                        name: c.name || 'Event',
+                        source: c.source,
+                        badge: c.source === 'requisition'
+                            ? 'Reservation'
+                            : (c.event_type || 'Event'),
+                        badge_color: c.source === 'requisition'
+                            ? null  // Reservation uses a fixed bg-primary; null = use default
+                            : (c.event_type_color || null),
+                        schedule_text: this.fmtRange(sched),
+                    });
+                });
+            });
+            return days;
+        }
+
+        // Facilities: expand each booking across every day it spans.
+        const records = [
+            ...(raw?.data?.requisitions || []).map((r) => ({ ...r, _source: 'requisition' })),
+            ...(raw?.data?.calendar_events || []).map((r) => ({ ...r, _source: 'calendar_event' })),
+        ];
+
+        records.forEach((rec) => {
+            const recStart = new Date(rec.start_date + 'T00:00:00');
+            const recEnd = new Date(rec.end_date + 'T00:00:00');
+
+            // All-day records use exclusive end_date: [start, end) blocks only
+            // start_date. Timed records iterate through end_date inclusively.
+            const dayIterEnd = rec.all_day ? recStart.getTime() : recEnd.getTime();
+
+            for (let t = recStart.getTime(); t <= dayIterEnd; t += 86400000) {
+                const d = new Date(t);
+                const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                const day = byDate[iso];
+                if (!day) continue;
+
+                if (rec.all_day) {
+                    day.status = 'booked';
+                    day.bookedRanges = [{ from: '00:00:00', to: '23:59:59' }];
+                } else {
+                    if (day.status !== 'booked') day.status = 'partial';
+                    day.bookedRanges.push({
+                        from: rec.start_time || '00:00:00',
+                        to: rec.end_time || '23:59:59',
+                    });
+                }
+
+                day.events.push({
+                    name: rec._source === 'requisition'
+                        ? (rec.title || 'Reservation')
+                        : (rec.event_name || 'Event'),
+                    source: rec._source,
+                    badge: rec._source === 'requisition'
+                        ? 'Reservation'
+                        : (rec.event_type || 'Event'),
+                    badge_color: rec._source === 'requisition'
+                        ? null
+                        : (rec.event_type_color || null),
+                    schedule_text: this.fmtRange(rec),
+                });
+            }
+        });
+
+        return days;
+    }
+
+    renderStrip(days, item) {
+        const isEq = item.type === 'equipment';
+        const isSelected = this.selectedItems.some(
+            (s) =>
+                s.type === item.type &&
+                parseInt(item.type === 'equipment' ? s.equipment_id : s.facility_id, 10) === item.id,
+        );
+
+        const pills = days
+            .map((d, i) => {
+                const dt = new Date(d.date + 'T00:00:00');
+                const dow = dt.toLocaleDateString('en-US', { weekday: 'short' });
+                const dom = dt.getDate();
+                const qtyBadge = isEq && d.available !== null
+                    ? `<span class="qty">${d.available}/${d.total}</span>`
+                    : '';
+                return `
+                    <button type="button" class="day-pill ${d.status}" data-idx="${i}">
+                        <span class="dow">${dow}</span>
+                        <span class="dom">${dom}</span>
+                        <span class="dot"></span>
+                        ${qtyBadge}
+                    </button>`;
+            })
+            .join('');
+
+        const qtyInput = (isEq && !isSelected)
+            ? `<input type="number" class="form-control form-control-sm" id="stripQty" value="1" min="1" style="max-width:70px;">`
+            : '';
+
+        const actionBtn = isSelected
+            ? `<button class="btn btn-danger btn-sm flex-fill" id="stripRemoveBtn">Remove from form</button>`
+            : `<button class="btn btn-primary btn-sm flex-fill" id="stripAddBtn" disabled>Add to form</button>`;
+
+        return `
+            <div class="avail-strip p-2" style="min-width:300px;">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <small class="text-muted fw-semibold">Next 7 days</small>
+                </div>
+                <div class="day-row mb-3">${pills}</div>
+                <div class="detail-panel border rounded bg-light p-2">
+                    <span class="text-muted">Select a day to see details.</span>
+                </div>
+                <div class="d-flex gap-2 mt-3 align-items-center">
+                    ${qtyInput}
+                    ${actionBtn}
+                </div>
+            </div>`;
+    }
+
+    attachStripBehavior(popoverEl, days, item, triggerButton) {
+        const pills = popoverEl.querySelectorAll('.day-pill');
+        const detail = popoverEl.querySelector('.detail-panel');
+        const qtyInput = popoverEl.querySelector('#stripQty');
+        const addBtn = popoverEl.querySelector('#stripAddBtn');
+        const removeBtn = popoverEl.querySelector('#stripRemoveBtn');
+        let selectedIdx = null;
+
+        const fmt = (hms) => {
+            const [h, m] = hms.split(':').map(Number);
+            const ampm = h >= 12 ? 'PM' : 'AM';
+            const hr = h % 12 || 12;
+            return `${hr}:${String(m).padStart(2, '0')} ${ampm}`;
+        };
+
+        const renderDetail = () => {
+            if (selectedIdx === null) {
+                detail.innerHTML = '<span class="text-muted">Select a day to see details.</span>';
+                if (addBtn) addBtn.disabled = true;
+                return;
+            }
+            const d = days[selectedIdx];
+            const dt = new Date(d.date + 'T00:00:00');
+            const label = dt.toLocaleDateString('en-US', {
+                weekday: 'long', month: 'short', day: 'numeric',
+            });
+
+            const cards = (d.events || []).map((ev) => {
+                const badgeStyle = ev.badge_color
+                    ? `style="background-color:${ev.badge_color};"`
+                    : '';
+                const badgeClass = ev.badge_color ? '' : (ev.source === 'requisition' ? 'bg-primary' : 'bg-secondary');
+                return `
+                    <div class="border rounded p-2 bg-white">
+                        <div class="fw-semibold" style="font-size:.85rem;">${this.escapeHtml(ev.name)}</div>
+                        <span class="badge ${badgeClass} mt-1" ${ev.badge_color ? `style="background-color:${ev.badge_color};font-size:.65rem;"` : `style="font-size:.65rem;"`}>${this.escapeHtml(ev.badge)}</span>
+                        <div class="text-muted mt-1" style="font-size:.75rem;">${this.escapeHtml(ev.schedule_text)}</div>
+                    </div>`;
+            }).join('');
+
+            const body = cards || '<div class="text-muted small">No bookings for this day.</div>';
+
+            detail.innerHTML = `
+                <div class="fw-semibold mb-2">${label}</div>
+                <div class="d-flex flex-column gap-2">${body}</div>`;
+
+            if (d.status === 'booked') {
+                if (addBtn) addBtn.disabled = true;
+            } else {
+                if (addBtn) addBtn.disabled = false;
+                if (qtyInput) qtyInput.max = d.available ?? 1;
+            }
+        };
+
+        pills.forEach((pill) => {
+            pill.addEventListener('click', () => {
+                selectedIdx = parseInt(pill.dataset.idx, 10);
+                pills.forEach((p) => p.classList.remove('selected'));
+                pill.classList.add('selected');
+                renderDetail();
+            });
+        });
+
+        const closePopover = () => {
+            const inst = bootstrap.Popover.getInstance(triggerButton);
+            if (inst) inst.hide();
+        };
+
+        if (addBtn) {
+            addBtn.addEventListener('click', async () => {
+                if (selectedIdx === null) return;
+                const qty = item.type === 'equipment'
+                    ? Math.max(1, parseInt(qtyInput?.value || 1, 10))
+                    : 1;
+                try {
+                    await this.addToForm(item.id, item.type, qty);
+                    await this.fetchSelectedItems();
+                    localStorage.setItem('formUpdated', Date.now().toString());
+                    closePopover();
+                } catch (err) {
+                    this.showToast(err.message || 'Failed to add item.', 'error');
+                }
+            });
+        }
+
+        if (removeBtn) {
+            removeBtn.addEventListener('click', async () => {
+                try {
+                    await this.removeFromForm(item.id, item.type);
+                    await this.fetchSelectedItems();
+                    localStorage.setItem('formUpdated', Date.now().toString());
+                    closePopover();
+                } catch (err) {
+                    this.showToast(err.message || 'Failed to remove item.', 'error');
+                }
+            });
+        }
+    }
     // Helper method to escape HTML
     escapeHtml(text) {
         if (!text) return "";
@@ -1207,6 +1569,42 @@ ${
             : text;
     }
 
+        /**
+     * Format a schedule record into a compact human string.
+     * Examples:
+     *   single day, timed:  "Nov 18, 9am - Nov 18, 12pm"
+     *   multi day, timed:   "Nov 18, 9am - Nov 20, 5pm"
+     *   single day, all-day:"Nov 18 (All Day)"
+     *   multi day, all-day: "Nov 18 - Nov 20 (All Day)"
+     */
+    fmtRange(rec) {
+        const fmtDate = (iso) => {
+            if (!iso) return '';
+            const d = new Date(iso + 'T00:00:00');
+            return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        };
+        const fmtTime = (hms) => {
+            if (!hms) return '';
+            const [h, m] = hms.split(':').map(Number);
+            const ampm = h >= 12 ? 'pm' : 'am';
+            const hr = h % 12 || 12;
+            return m === 0 ? `${hr}${ampm}` : `${hr}:${String(m).padStart(2, '0')}${ampm}`;
+        };
+
+        const startDate = fmtDate(rec.start_date);
+        const endDate = fmtDate(rec.end_date);
+        if (rec.all_day) {
+            // All-day: show start_date only. The end_date is the exclusive
+            // midnight boundary (Nov 21 00:00 → Nov 22 00:00 = one 24h day),
+            // so rendering both dates would misleadingly imply Nov 22 daytime
+            // is also booked.
+            return `${startDate} (All Day)`;
+        }
+        const startTime = fmtTime(rec.start_time);
+        const endTime = fmtTime(rec.end_time);
+        return `${startDate}, ${startTime} - ${endDate}, ${endTime}`;
+    }
+
     async fetchData(url, options = {}) {
         let csrfToken = document.querySelector(
             'meta[name="csrf-token"]',
@@ -1224,11 +1622,18 @@ ${
             credentials: "same-origin",
         });
 
-        if (!response.ok)
-            throw new Error(`HTTP error! status: ${response.status}`);
+        if (!response.ok) {
+            // Surface the server's human-readable message (e.g. 422 availability gate).
+            let message = `HTTP error! status: ${response.status}`;
+            try {
+                const body = await response.json();
+                if (body?.message) message = body.message;
+            } catch (_) { /* non-JSON body — keep the generic message */ }
+            throw new Error(message);
+        }
         return await response.json();
     }
-
+    
     /**
      * Show toast notification - uses external toast.js
      */
@@ -1261,22 +1666,4 @@ ${
 if (typeof module !== "undefined" && module.exports)
     module.exports = BookingCatalog;
 
-// Ensure calendar is loaded before using it
-if (typeof window.showAvailabilityCalendar !== "function") {
-    console.log("Waiting for calendar to load...");
-    // Wait for calendar to load
-    const checkCalendar = setInterval(() => {
-        if (typeof window.showAvailabilityCalendar === "function") {
-            console.log("Calendar loaded successfully");
-            clearInterval(checkCalendar);
-        }
-    }, 100);
 
-    // Timeout after 5 seconds
-    setTimeout(() => {
-        clearInterval(checkCalendar);
-        if (typeof window.showAvailabilityCalendar !== "function") {
-            console.error("Calendar failed to load");
-        }
-    }, 5000);
-}

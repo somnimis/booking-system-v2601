@@ -246,14 +246,16 @@ class AvailabilityController extends Controller
 
             // Fetch calendar events. Eager-load venues so the frontend can filter
 // hall_bookings per facility row; school_event/holiday render globally.
-            $calendarEvents = CalendarEvent::with('venues:facility_id,facility_name')
+            $calendarEvents = CalendarEvent::with(['venues:facility_id,facility_name', 'eventType'])
                 ->where(function ($q) use ($startDate, $endDate) {
                     $q->where('start_date', '<=', $endDate)
                         ->where('end_date', '>=', $startDate);
                 });
 
             if ($facilityId) {
-                $calendarEvents->where('event_type', '!=', 'hall_booking');
+                $calendarEvents->whereHas('eventType', function ($q) {
+                    $q->where('event_type_name', '!=', 'Hall Booking');
+                });
             }
 
             $calendarEvents = $calendarEvents->get();
@@ -262,7 +264,8 @@ class AvailabilityController extends Controller
                 $response['calendar_events'][] = [
                     'event_id' => $event->event_id,
                     'event_name' => $event->event_name,
-                    'event_type' => $event->event_type,
+                    'event_type' => $event->eventType?->event_type_name,
+                    'event_type_color' => $event->eventType?->color_code,
                     'description' => $event->description,
                     'start_date' => $event->start_date,
                     'end_date' => $event->end_date,
@@ -327,8 +330,7 @@ class AvailabilityController extends Controller
                 ->get();
 
             // Calendar events — match name/description OR any venue's name.
-            $calendarEvents = CalendarEvent::with('venues:facility_id,facility_name')
-                ->where(function ($sub) use ($like) {
+            $calendarEvents = CalendarEvent::with(['venues:facility_id,facility_name', 'eventType'])                ->where(function ($sub) use ($like) {
                     $sub->where('event_name', 'LIKE', $like)
                         ->orWhere('description', 'LIKE', $like)
                         ->orWhereHas('venues', function ($v) use ($like) {
@@ -367,8 +369,8 @@ class AvailabilityController extends Controller
                     'id' => $ev->event_id,
                     'title' => $ev->event_name,
                     'event_details' => $ev->description,
-                    'status' => $ev->event_type,
-                    'status_color' => null,
+                    'status' => $ev->eventType?->event_type_name,
+                    'status_color' => $ev->eventType?->color_code,
                     'start_date' => $ev->start_date,
                     'end_date' => $ev->end_date,
                     'start_time' => $ev->start_time,
@@ -417,7 +419,17 @@ class AvailabilityController extends Controller
                     $q->where('facility_id', $facilityId);
                 })
                 ->where('start_date', '<=', $date)
-                ->where('end_date', '>=', $date)
+                ->where(function ($q) use ($date) {
+                    // All-day end_date is exclusive: [start, end) blocks start..end-1.
+                    // Timed bookings use end_date inclusively.
+                    $q->where(function ($sq) use ($date) {
+                        $sq->where('all_day', true)
+                            ->where('end_date', '>', $date);
+                    })->orWhere(function ($sq) use ($date) {
+                        $sq->where('all_day', false)
+                            ->where('end_date', '>=', $date);
+                    });
+                })
                 ->get();
 
             $timeSlots = [];
@@ -443,9 +455,18 @@ class AvailabilityController extends Controller
                 }
             }
 
-            // Check calendar events for this facility
+            // Check calendar events for this facility.
+            // All-day events use exclusive end_date, so require end_date > date.
             $calendarEvents = CalendarEvent::where('start_date', '<=', $date)
-                ->where('end_date', '>=', $date)
+                ->where(function ($q) use ($date) {
+                    $q->where(function ($sq) use ($date) {
+                        $sq->where('all_day', true)
+                            ->where('end_date', '>', $date);
+                    })->orWhere(function ($sq) use ($date) {
+                        $sq->where('all_day', false)
+                            ->where('end_date', '>=', $date);
+                    });
+                })
                 ->get();
 
             foreach ($calendarEvents as $event) {
@@ -473,4 +494,76 @@ class AvailabilityController extends Controller
             return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
         }
     }
+
+    /**
+ * Lightweight 7-day availability for a single equipment item.
+ * Thin read-through of CheckAvailabilityService::checkEquipmentAvailability()
+ * — no new business logic. Each day is treated as a full-day window
+ * (00:00–23:59) so the strip can show free/partial/booked per day.
+ *
+ * GET /api/availability/equipment/{equipmentId}/week?start_date=YYYY-MM-DD
+ */
+public function getEquipmentWeekAvailability($equipmentId, Request $request)
+{
+    try {
+        $start = Carbon::parse($request->input('start_date', Carbon::today()->toDateString()))
+            ->startOfDay();
+
+        // One service instance, reused across the 7-day loop.
+        $checker = app(\App\Services\CheckAvailabilityService::class);
+
+        $days = [];
+        for ($i = 0; $i < 7; $i++) {
+            $date = $start->copy()->addDays($i)->toDateString();
+
+            // Calendar-day occupancy for the strip. Uses a dedicated method
+            // that ignores cleanup and treats all-day end_date as exclusive.
+            // The authoritative booking check remains checkEquipmentAvailability().
+            $result = $checker->checkEquipmentForCalendarDay($equipmentId, $date);
+            
+            $conflicts = $result['conflicts'] ?? [];
+            $available = (int) ($result['available'] ?? 0);
+
+            //   Capacity-based status for the 24h day window.
+            //   available = total - peakConcurrentUsage (from CheckAvailabilityService).
+            //   available <= 0                        → booked (all units consumed)
+            //   any booking overlaps the day          → partial (some units free)
+            //   no bookings                           → free
+            $status = 'free';
+            $bookedRanges = [];
+
+            if ($available <= 0) {
+                $status = 'booked';
+                $bookedRanges = [['from' => '00:00:00', 'to' => '23:59:59']];
+            } elseif (!empty($conflicts)) {
+                $status = 'partial';
+                foreach ($conflicts as $c) {
+                    $schedule = $c['schedule'] ?? [];
+                    $isAllDay = !empty($schedule['all_day'])
+                        || (empty($schedule['start_time']) && empty($schedule['end_time']));
+                    $bookedRanges[] = [
+                        'from' => $isAllDay ? '00:00:00' : ($schedule['start_time'] ?? '00:00:00'),
+                        'to'   => $isAllDay ? '23:59:59' : ($schedule['end_time']   ?? '23:59:59'),
+                    ];
+                }
+            }
+
+            $days[] = [
+                'date'         => $date,
+                'status'       => $status,
+                'bookedRanges' => $bookedRanges,
+                'available'    => $available,
+                'conflicts'    => $conflicts,
+            ];
+        }
+
+        return response()->json([
+            'success' => true,
+            'data'    => ['days' => $days],
+        ]);
+    } catch (\Exception $e) {
+        \Log::error('Equipment week availability error: ' . $e->getMessage());
+        return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
+    }
+}
 }

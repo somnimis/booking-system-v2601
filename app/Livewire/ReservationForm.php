@@ -172,10 +172,34 @@ class ReservationForm extends Component
 
     public function updatedStartDate($value)
     {
-        if ($value) {
-            if (!$this->endDate || $this->endDate < $value) {
-                $this->endDate = $value;
-            }
+        if (!$value) {
+            return;
+        }
+
+        if ($this->allDay) {
+            // All-day: end_date must be start_date + 1 (exclusive boundary).
+            // Changing start_date always re-derives end_date to preserve the
+            // exclusive convention.
+            $this->endDate = Carbon::parse($value)->addDay()->format('Y-m-d');
+            return;
+        }
+
+        if (!$this->endDate || $this->endDate < $value) {
+            $this->endDate = $value;
+        }
+    }
+
+    
+
+    public function updatedEndDate($value)
+    {
+        if (!$this->allDay || !$value || !$this->startDate) {
+            return;
+        }
+
+        // All-day: end_date must be strictly after start_date (exclusive boundary).
+        if ($value <= $this->startDate) {
+            $this->endDate = Carbon::parse($this->startDate)->addDay()->format('Y-m-d');
         }
     }
 

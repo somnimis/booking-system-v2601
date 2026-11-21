@@ -160,34 +160,95 @@ class FacilityController extends Controller
             ->paginate($perPage);
     }
 
-    public function publicIndex(): JsonResponse
+    /**
+     * Public catalog listing with server-side filtering + pagination.
+     * Query params honored:
+     *   role=Venue|Room|Container       — hierarchy split (uses model scopes)
+     *   parent_facility_id=X            — rooms under a specific container
+     *   search=...                      — facility_name / facility_code (ILIKE)
+     *   status=1|2                      — availability_statuses.status_id
+     *   categories[]=ID...              — facility.category_id
+     *   subcategories[]=ID...           — facility.subcategory_id
+     *   buildings[]=ID...               — parent_facility_id (rooms tab)
+     *   page, per_page                  — pagination
+     * Returns Laravel paginator shape so the JS paginationMeta stays intact.
+     */
+    public function publicIndex(Request $request): JsonResponse
     {
         try {
-            $facilities = Facility::with([
+            $query = Facility::with([
                 'category',
                 'subcategory',
                 'status',
-                'department',
-                'images'
-            ])->orderBy('facility_name')->get();
+                'parentFacility',
+                'images',
+            ]);
 
-            $formatted = $facilities->map(function ($facility) {
-                return $this->formatPublicFacility($facility);
-            });
+            // Container preview cards need a room count; cheap via subquery.
+            if ($request->input('role') === 'Container') {
+                $query->withCount('childFacilities');
+            }
 
-            return response()->json(['data' => $formatted]);
+            // Hierarchy filters (model scopes)
+            $role = $request->input('role');
+            if ($role === 'Venue')     $query->venues();
+            if ($role === 'Room')      $query->rooms();
+            if ($role === 'Container') $query->containers();
+
+            if ($request->filled('parent_facility_id')) {
+                $query->where('parent_facility_id', $request->input('parent_facility_id'));
+            }
+
+            // Search — Postgres-safe ILIKE
+            if ($request->filled('search')) {
+                $search = $request->input('search');
+                $query->where(function ($q) use ($search) {
+                    $q->where('facility_name', 'ILIKE', "%{$search}%")
+                      ->orWhere('facility_code', 'ILIKE', "%{$search}%");
+                });
+            }
+
+            // Availability status
+            if ($request->filled('status')) {
+                $query->where('status_id', $request->input('status'));
+            }
+
+            // Single-select filters (category / subcategory / building)
+            if ($request->filled('category')) {
+                $query->where('category_id', $request->input('category'));
+            }
+            if ($request->filled('subcategory')) {
+                $query->where('subcategory_id', $request->input('subcategory'));
+            }
+            if ($request->filled('building')) {
+                $query->where('parent_facility_id', $request->input('building'));
+            }
+            
+            $perPage = (int) $request->input('per_page', 6);
+            $facilities = $query->orderBy('facility_name')->paginate($perPage);
+
+            $formatted = $facilities->getCollection()->map(
+                fn($facility) => $this->formatPublicFacility($facility)
+            );
+
+            return response()->json([
+                'data'         => $formatted,
+                'current_page' => $facilities->currentPage(),
+                'last_page'    => $facilities->lastPage(),
+                'total'        => $facilities->total(),
+                'per_page'     => $facilities->perPage(),
+            ]);
         } catch (\Exception $e) {
             \Log::error('Error fetching public facilities', [
                 'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString()
+                'trace' => $e->getTraceAsString(),
             ]);
             return response()->json([
                 'message' => 'Failed to fetch facilities data',
-                'error' => $e->getMessage()
+                'error'   => $e->getMessage(),
             ], 500);
         }
     }
-
 
     // === PARENT FACILITIES API ENDPOINT (UPDATED) === //
     public function publicParentFacilities(Request $request): JsonResponse
@@ -322,10 +383,33 @@ class FacilityController extends Controller
             'facility_code' => $facility->facility_code,
             'maximum_rental_hour' => $facility->maximum_rental_hour,
 
-            // Safely handle relationships using nullsafe operator
+            // Flattened keys (legacy — kept for any existing consumers)
             'category_name' => $facility->category?->category_name ?? 'Uncategorized',
             'subcategory_name' => $facility->subcategory?->subcategory_name,
             'status_name' => $facility->status?->status_name,
+
+            // Nested objects — required by catalog.js card renderer.
+            'facility_role' => $facility->facility_role,
+            'category' => $facility->category ? [
+                'category_id'   => $facility->category->category_id,
+                'category_name' => $facility->category->category_name,
+            ] : null,
+            'subcategory' => $facility->subcategory ? [
+                'subcategory_id'   => $facility->subcategory->subcategory_id,
+                'subcategory_name' => $facility->subcategory->subcategory_name,
+            ] : null,
+            'status' => $facility->status ? [
+                'status_id'   => $facility->status->status_id,
+                'status_name' => $facility->status->status_name,
+                'color_code'  => $facility->status->color_code,
+            ] : null,
+            'parent_facility' => $facility->parentFacility ? [
+                'facility_id'   => $facility->parentFacility->facility_id,
+                'facility_name' => $facility->parentFacility->facility_name,
+            ] : null,
+
+            // Only populated when the query used withCount('childFacilities').
+            'child_facilities_count' => $facility->child_facilities_count ?? null,
 
             // Images
             'images' => $facility->images->map(fn($image) => [
@@ -1042,5 +1126,85 @@ class FacilityController extends Controller
         }
     }
 
+        /**
+     * Category tree for the Venues tab.
+     * Returns every category + its subcategories. Empty categories are
+     * intentionally included — the catalog UI handles "no results" itself.
+     */
+    public function categoriesForVenues(): JsonResponse
+    {
+        return response()->json($this->categoryTree());
+    }
+
+    /**
+     * Category tree for the Rooms tab. Same shape as venues; kept as a
+     * separate endpoint so role-scoped rules can diverge later without
+     * breaking the venues tab.
+     */
+    public function categoriesForRooms(): JsonResponse
+    {
+        return response()->json($this->categoryTree());
+    }
+
+    /**
+     * Shared category tree builder. Returns:
+     * [{ category_id, category_name, subcategories:[{subcategory_id, subcategory_name}] }]
+     */
+    private function categoryTree(): array
+    {
+        return \App\Models\LookupTables\FacilityCategory::with([
+                'subcategories' => fn($q) => $q->orderBy('subcategory_name'),
+            ])
+            ->orderBy('category_name')
+            ->get()
+            ->map(fn($c) => [
+                'category_id'   => $c->category_id,
+                'category_name' => $c->category_name,
+                'subcategories' => $c->subcategories->map(fn($s) => [
+                    'subcategory_id'   => $s->subcategory_id,
+                    'subcategory_name' => $s->subcategory_name,
+                ])->values()->toArray(),
+            ])
+            ->values()
+            ->toArray();
+    }
+
+        /**
+     * Global fuzzy search across ALL facilities regardless of role.
+     * Matches facility_name OR facility_code (ILIKE). Non-sensitive fields only.
+     * Capped at 20 results for overlay rendering.
+     */
+    public function globalSearch(Request $request): JsonResponse
+    {
+        $q = trim((string) $request->input('q', ''));
+        if ($q === '') {
+            return response()->json(['data' => []]);
+        }
+
+        $like = "%{$q}%";
+
+        $results = Facility::with(['images', 'parentFacility'])
+            ->where(function ($sub) use ($like) {
+                $sub->where('facility_name', 'ILIKE', $like)
+                    ->orWhere('facility_code', 'ILIKE', $like);
+            })
+            ->orderBy('facility_name')
+            ->limit(20)
+            ->get();
+
+        $formatted = $results->map(function ($f) {
+            $primary = $f->images->firstWhere('image_type', 'Primary') ?? $f->images->first();
+            return [
+                'facility_id'          => $f->facility_id,
+                'facility_name'        => $f->facility_name,
+                'facility_code'        => $f->facility_code,
+                'facility_role'        => $f->facility_role,
+                'thumbnail'            => $primary?->image_url,
+                'parent_facility_name' => $f->parentFacility?->facility_name,
+            ];
+        })->values();
+
+        return response()->json(['data' => $formatted]);
+    }
 
 }

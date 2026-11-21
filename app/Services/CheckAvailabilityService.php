@@ -46,8 +46,10 @@ class CheckAvailabilityService
         $startDate = $this->normalizeDate($payload['start_date']);
         $endDate = $this->normalizeDate($payload['end_date']);
         $allDay = $this->toBool($payload['all_day'] ?? false);
-        $startTime = $allDay ? '00:00:00' : $this->normalizeTime($payload['start_time'] ?? null);
-        $endTime = $allDay ? '23:59:59' : $this->normalizeTime($payload['end_time'] ?? null);
+        // For all-day bookings, times are irrelevant — buildWindow treats them
+        // as null internally. Pass null here so the intent is explicit.
+        $startTime = $allDay ? null : $this->normalizeTime($payload['start_time'] ?? null);
+        $endTime = $allDay ? null : $this->normalizeTime($payload['end_time'] ?? null);
         $currentRequestId = $payload['current_request_id'] ?? null;
         $cleanupHours = $this->resolveCleanup($payload['cleanup_hours'] ?? null);
 
@@ -309,7 +311,7 @@ class CheckAvailabilityService
         $events = CalendarEvent::whereHas('equipment', fn($q) => $q->where('event_equipment.equipment_id', $equipmentId))
             ->where('start_date', '<=', $to)
             ->where('end_date', '>=', $from)
-            ->with('equipment')
+            ->with(['equipment', 'eventType'])
             ->get();
 
         foreach ($events as $event) {
@@ -324,7 +326,9 @@ class CheckAvailabilityService
             $conflicts[] = [
                 'type' => 'equipment',
                 'id' => $equipmentId,
-                'name' => $event->title ?? 'School Event',
+                'name' => $event->event_name ?? 'Event',
+                'event_type' => $event->eventType?->event_type_name,
+                'event_type_color' => $event->eventType?->color_code,
                 'source' => 'calendar_event',
                 'status' => null,
                 'request_id' => null,
@@ -342,6 +346,146 @@ class CheckAvailabilityService
 
         return [
             'available' => max(0, $totalAvailable - $peak),
+            'conflicts' => $conflicts,
+        ];
+    }
+
+        /**
+     * Calendar-day occupancy for the strip popover (display only).
+     *
+     * Deliberately differs from checkEquipmentAvailability():
+     *  - No cleanup buffer (calendar semantics have none).
+     *  - All-day end_date is exclusive: [start, end) blocks start..end-1.
+     *  - Timed end_date is inclusive.
+     *
+     * Does NOT touch or reuse the booking-engine conflict logic. The
+     * authoritative check for submission/add-to-cart remains
+     * checkEquipmentAvailability().
+     *
+     * @param  int|string  $equipmentId
+     * @param  string      $date  Y-m-d
+     * @return array{available:int, conflicts:array}
+     */
+    public function checkEquipmentForCalendarDay($equipmentId, string $date): array
+    {
+        $dayStart = Carbon::parse($date)->startOfDay();
+        $dayEnd   = $dayStart->copy()->addDay();
+
+        $total = EquipmentItem::where('equipment_id', $equipmentId)
+            ->where('status_id', 1)
+            ->whereIn('condition_id', [1, 2, 3])
+            ->count();
+
+        $usage = [];
+        $conflicts = [];
+
+        // ---- Requisitions overlapping this calendar day ----
+        $rows = RequestedEquipment::where('equipment_id', $equipmentId)
+            ->whereHas('requisitionForm', function ($q) use ($dayStart, $dayEnd) {
+                $this->applyActiveStatusFilter($q);
+                $q->where(function ($sq) use ($dayStart, $dayEnd) {
+                    // All-day: exclusive end_date → start < dayEnd AND end > dayStart
+                    $sq->where(function ($w) use ($dayStart, $dayEnd) {
+                        $w->where('all_day', true)
+                          ->where('start_date', '<', $dayEnd->toDateString())
+                          ->where('end_date', '>', $dayStart->toDateString());
+                    })->orWhere(function ($w) use ($dayStart, $dayEnd) {
+                        // Timed: inclusive end_date
+                        $w->where('all_day', false)
+                          ->where('start_date', '<=', $dayEnd->toDateString())
+                          ->where('end_date', '>=', $dayStart->toDateString());
+                    });
+                });
+            })
+            ->with('requisitionForm.formStatus')
+            ->get();
+
+        foreach ($rows as $row) {
+            $form = $row->requisitionForm;
+            if (!$form) continue;
+
+            $recStart = $form->all_day
+                ? Carbon::parse($form->start_date)->startOfDay()
+                : Carbon::parse($form->start_date . ' ' . ($form->start_time ?? '00:00:00'));
+            $recEnd = $form->all_day
+                ? Carbon::parse($form->end_date)->startOfDay()
+                : Carbon::parse($form->end_date . ' ' . ($form->end_time ?? '23:59:59'));
+
+            // Clamp to [dayStart, dayEnd) for peak calc.
+            $s = $recStart->greaterThan($dayStart) ? $recStart->copy() : $dayStart->copy();
+            $e = $recEnd->lessThan($dayEnd) ? $recEnd->copy() : $dayEnd->copy();
+            if ($s >= $e) continue;
+
+            $qty = max(0, (int) ($row->quantity ?? 1));
+            $usage[] = ['start' => $s, 'end' => $e, 'qty' => $qty];
+
+            $conflicts[] = [
+                'type' => 'equipment',
+                'id' => $equipmentId,
+                'name' => $form->event_title,
+                'source' => 'requisition',
+                'status' => $form->formStatus->status_name ?? null,
+                'request_id' => $form->request_id,
+                'event_id' => null,
+                'event_title' => $form->event_title,
+                'quantity' => $qty,
+                'schedule' => $this->scheduleOf($form),
+            ];
+        }
+
+        // ---- Calendar events overlapping this calendar day ----
+        $events = CalendarEvent::whereHas('equipment', fn($q) => $q->where('event_equipment.equipment_id', $equipmentId))
+            ->where(function ($sq) use ($dayStart, $dayEnd) {
+                $sq->where(function ($w) use ($dayStart, $dayEnd) {
+                    $w->where('all_day', true)
+                      ->where('start_date', '<', $dayEnd->toDateString())
+                      ->where('end_date', '>', $dayStart->toDateString());
+                })->orWhere(function ($w) use ($dayStart, $dayEnd) {
+                    $w->where('all_day', false)
+                      ->where('start_date', '<=', $dayEnd->toDateString())
+                      ->where('end_date', '>=', $dayStart->toDateString());
+                });
+            })
+            ->with(['equipment', 'eventType'])
+            ->get();
+
+        foreach ($events as $event) {
+            $recStart = $event->all_day
+                ? Carbon::parse($event->start_date)->startOfDay()
+                : Carbon::parse($event->start_date . ' ' . ($event->start_time ?? '00:00:00'));
+            $recEnd = $event->all_day
+                ? Carbon::parse($event->end_date)->startOfDay()
+                : Carbon::parse($event->end_date . ' ' . ($event->end_time ?? '23:59:59'));
+
+            $s = $recStart->greaterThan($dayStart) ? $recStart->copy() : $dayStart->copy();
+            $e = $recEnd->lessThan($dayEnd) ? $recEnd->copy() : $dayEnd->copy();
+            if ($s >= $e) continue;
+
+            $pivot = $event->equipment->firstWhere('equipment_id', $equipmentId);
+            $qty = $pivot ? max(0, (int) ($pivot->pivot->quantity ?? 1)) : 0;
+            $usage[] = ['start' => $s, 'end' => $e, 'qty' => $qty];
+
+            $conflicts[] = [
+                'type' => 'equipment',
+                'id' => $equipmentId,
+                'name' => $event->event_name ?? 'Event',
+                'event_type' => $event->eventType?->event_type_name,
+                'event_type_color' => $event->eventType?->color_code,
+                'source' => 'calendar_event',
+                'status' => null,
+                'request_id' => null,
+                'event_id' => $event->event_id,
+                'event_title' => $event->event_name ?? 'School Event',
+                'quantity' => $qty,
+                'schedule' => $this->scheduleOf($event),
+            ];
+        }
+
+        // Peak within [dayStart, dayEnd) — no cleanup extension.
+        $peak = $this->peakConcurrentUsage($usage, $dayStart, $dayEnd);
+
+        return [
+            'available' => max(0, $total - $peak),
             'conflicts' => $conflicts,
         ];
     }
@@ -467,7 +611,9 @@ class CheckAvailabilityService
         $endTime = $allDay ? null : $this->normalizeTime($endTime);
 
         $start = $startTime ? Carbon::parse($startDay->toDateString() . ' ' . $startTime) : $startDay->copy();
-        $end = $endTime ? Carbon::parse($endDay->toDateString() . ' ' . $endTime) : $endDay->copy()->addDay();
+        // All-day: end_date is exclusive (the first moment the event is no longer active).
+        // e.g. Nov 1 → Nov 2 occupies [Nov 1 00:00, Nov 2 00:00) = one day.
+        $end = $endTime ? Carbon::parse($endDay->toDateString() . ' ' . $endTime) : $endDay->copy();
 
         // Corrupt record (end <= start): treat as occupying through the end of its end date.
         if ($end <= $start) {

@@ -71,7 +71,7 @@
                     {{-- Toolbar: Tabs + Filters + Search --}}
                     <div class="right-content-header w-100">
                         <div
-                            class="d-flex flex-column flex-xl-row align-items-stretch align-items-xl-center gap-3 mb-3 w-100">
+                            class="d-flex flex-column flex-xl-row align-items-stretch align-items-xl-center gap-3 w-100">
 
                             {{-- Type Tabs --}}
                             <div class="catalog-type-tabs flex-wrap flex-sm-nowrap">
@@ -187,127 +187,27 @@
                         </div>
                     </div>
 
-                    {{-- ── Single Facility Availability Modal ── --}}
-                    <div class="modal fade" id="singleFacilityAvailabilityModal" tabindex="-1" aria-hidden="true">
-                        <div class="modal-dialog modal-xl modal-dialog-centered" style="max-width:95%;">
-                            <div class="modal-content" style="min-height:85vh;">
-                                <div class="modal-header">
-                                    <h5 class="modal-title" id="singleFacilityAvailabilityModalLabel">
-                                        <i class="bi bi-calendar-check me-2"></i>
-                                        <span id="facilityAvailabilityName">Facility Availability</span>
-                                    </h5>
-                                    <button type="button" class="btn-close" data-bs-dismiss="modal"
-                                        aria-label="Close"></button>
-                                </div>
-                                <div class="modal-body p-3">
-                                    <div class="row g-3">
+                    {{-- ── Breadcrumb / Back row (Rooms drill-down only) ── --}}
+                    <div id="roomsBreadcrumbRow" class="d-none align-items-center gap-2 mb-3">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="roomsBackBtn">
+                            <i class="bi bi-arrow-left"></i> Back
+                        </button>
+                        <nav aria-label="breadcrumb" class="mb-0">
+                            <ol class="breadcrumb mb-0" id="roomsBreadcrumb">
+                                <li class="breadcrumb-item"><a href="#" data-crumb="root">All Buildings</a></li>
+                            </ol>
+                        </nav>
+                    </div>
 
-                                        {{-- Left: Info + Mini Calendar --}}
-                                        <div class="col-lg-3 col-md-12">
-                                            <div class="scrollable-left-column">
-                                                {{-- Facility Info --}}
-                                                <div class="card mb-3"
-                                                    style="border:1px solid var(--border);border-radius:var(--radius-md);">
-                                                    <div class="card-body">
-                                                        <div class="facility-availability-info text-center">
-                                                            <div id="facilityAvailabilityImage" class="mb-3"></div>
-                                                            <h6 id="facilityAvailabilityTitle" class="mb-2">
-                                                                <span id="facilityTitleText"></span>
-                                                                <span class="text-muted" id="facilityCapacityInfo"></span>
-                                                            </h6>
-                                                            <div class="facility-meta small text-muted mb-2">
-                                                                <div>
-                                                                    <i class="bi bi-tags-fill me-1"></i>
-                                                                    <span id="facilityCategory"></span>
-                                                                </div>
-                                                            </div>
-                                                            <div class="availability-status mt-3">
-                                                                <span class="badge" id="facilityStatusBadge"></span>
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                </div>
-
-                                                {{-- Mini Calendar --}}
-                                                <div class="card mb-3"
-                                                    style="border:1px solid var(--border);border-radius:var(--radius-md);">
-                                                    <div class="card-body">
-                                                        <div class="calendar-content">
-                                                            <div class="mini-calendar">
-                                                                <div
-                                                                    class="d-flex justify-content-between align-items-center mb-3">
-                                                                    <button class="btn btn-sm btn-secondary prev-month"
-                                                                        type="button">
-                                                                        <i class="bi bi-chevron-left"></i>
-                                                                    </button>
-                                                                    <h6 class="mb-0 month-year"
-                                                                        id="availabilityCurrentMonthYear"></h6>
-                                                                    <button class="btn btn-sm btn-secondary next-month"
-                                                                        type="button">
-                                                                        <i class="bi bi-chevron-right"></i>
-                                                                    </button>
-                                                                </div>
-                                                                <div class="calendar-header d-flex mb-2">
-                                                                    @foreach (['S', 'M', 'T', 'W', 'T', 'F', 'S'] as $d)
-                                                                        <div
-                                                                            class="day-header text-center flex-fill small text-muted">
-                                                                            {{ $d }}</div>
-                                                                    @endforeach
-                                                                </div>
-                                                                <div class="calendar-days"
-                                                                    id="availabilityMiniCalendarDays">
-                                                                    {{-- Populated by JavaScript --}}
-                                                                </div>
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        {{-- Right: Full Calendar --}}
-                                        <div class="col-lg-9 col-md-12 d-flex flex-column">
-                                            <div class="position-relative flex-grow-1">
-                                                {{-- Loading overlay --}}
-                                                <div class="calendar-loading-overlay" id="availabilityLoadingOverlay">
-                                                    <div class="calendar-loading-spinner"></div>
-                                                    <div class="loading-text">Loading calendar…</div>
-                                                </div>
-
-                                                {{-- Legend --}}
-                                                <div class="card"
-                                                    style="border:1px solid var(--border);border-radius:var(--radius-md);">
-                                                    <div class="card-body py-2">
-                                                        <div id="dynamicLegend" class="d-flex flex-wrap gap-3">
-                                                            <div class="text-muted small">Loading status colors…</div>
-                                                        </div>
-                                                    </div>
-                                                </div>
-
-                                                {{-- Calendar --}}
-                                                <div class="card flex-grow-1 mt-3"
-                                                    style="border:1px solid var(--border);border-radius:var(--radius-md);">
-                                                    <div class="card-body p-3 d-flex flex-column">
-                                                        <div
-                                                            class="calendar-content flex-grow-1 d-flex flex-column position-relative">
-                                                            <div id="facilityAvailabilityCalendar" class="flex-grow-1">
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                                <div class="modal-footer">
-                                    <button type="button" class="btn btn-secondary"
-                                        data-bs-dismiss="modal">Close</button>
-                                    <button type="button" class="btn btn-primary" id="bookNowBtn">
-                                        <i class="bi bi-calendar-plus me-1"></i> Book This Facility
-                                    </button>
-                                </div>
-                            </div>
+                    {{-- ── Global Search Results Overlay ── --}}
+                    <div id="globalSearchOverlay" class="d-none mb-3">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <h6 class="mb-0">Search results</h6>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="closeSearchOverlayBtn">
+                                <i class="bi bi-x-lg"></i> Clear
+                            </button>
                         </div>
+                        <div id="globalSearchResults" class="list-group"></div>
                     </div>
 
                     {{-- ── Loading Indicator ── --}}
@@ -393,29 +293,9 @@
         </div>
     </div>
 
-    {{-- ── Availability Modal ── --}}
-    <div class="modal fade" id="availabilityModal" tabindex="-1" aria-labelledby="availabilityModalLabel"
-        aria-hidden="true">
-        <div class="modal-dialog modal-xl modal-dialog-centered" style="max-width:95%;">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title" id="availabilityModalLabel">Availability Schedule</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                </div>
-                <div class="modal-body p-3" style="min-height:70vh;">
-                    <div id="availabilityCalendar" style="height:65vh;"></div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
-                </div>
-            </div>
-        </div>
-    </div>
-
 @endsection
 
 @section('scripts')
-    <script src="{{ asset('js/public/availability-calendar-v1.js') }}"></script>
     <script src="{{ asset('js/public/catalog.js') }}"></script>
     <script src="{{ asset('js/admin/toast.js') }}"></script>
     <script>
@@ -447,8 +327,6 @@
             });
 
             await bookingCatalog.init();
-            console.log('BookingCatalog initialized successfully');
-
             window.bookingCatalog = bookingCatalog;
         });
     </script>

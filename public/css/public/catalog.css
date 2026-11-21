@@ -1013,7 +1013,6 @@ body {
     word-wrap: break-word;
     overflow: hidden;
     display: -webkit-box;
-    -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
   }
 
@@ -1069,7 +1068,6 @@ body {
   .list-layout .catalog-card-details h5 {
     font-size: 0.92rem;
     display: -webkit-box;
-    -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
     max-height: 2.5em;
@@ -1207,4 +1205,113 @@ body {
   .form-action-btn { font-size: 0.7rem; padding: 0.2rem 0.4rem; min-height: 26px; }
   .quantity-input { width: 45px !important; font-size: 0.7rem; height: 26px; }
   .equipment-quantity-selector { gap: 0.2rem; }
+}
+
+/* ── Availability Strip Popover ── */
+.avail-strip-popover {
+    max-width: min(92vw, 380px) !important;
+}
+
+.avail-strip .day-row {
+    display: flex;
+    gap: .25rem;
+}
+
+.avail-strip .day-pill {
+    border: 1px solid #dee2e6;
+    background: #fff;
+    border-radius: .5rem;
+    padding: .5rem .25rem;
+    min-width: 0;
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    cursor: pointer;
+    transition: transform .08s ease, box-shadow .08s ease;
+    font-family: inherit;
+}
+
+.avail-strip .day-pill:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, .08);
+}
+
+
+.avail-strip .day-pill .dow {
+    font-size: .7rem;
+    font-weight: 600;
+    color: #6c757d;
+}
+
+.avail-strip .day-pill .dom {
+    font-size: 1.05rem;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.avail-strip .day-pill .dot {
+    width: .55rem;
+    height: .55rem;
+    border-radius: 50%;
+    margin-top: .35rem;
+}
+
+.avail-strip .day-pill .qty {
+    font-size: .6rem;
+    color: #6c757d;
+    margin-top: .15rem;
+}
+
+.avail-strip .day-pill.free    { border-color: #198754; }
+.avail-strip .day-pill.free    .dot { background: #198754; }
+
+.avail-strip .day-pill.partial { border-color: #ffc107; }
+.avail-strip .day-pill.partial .dot { background: #ffc107; }
+
+.avail-strip .day-pill.booked  { border-color: #dc3545; background: #fff5f5; }
+.avail-strip .day-pill.booked  .dot { background: #dc3545; }
+.avail-strip .day-pill.booked  .dow,
+.avail-strip .day-pill.booked  .dom { text-decoration: line-through; color: #adb5bd; }
+
+.avail-strip .day-pill.selected {
+    outline: 2px solid #0d6efd;
+    outline-offset: 1px;
+}
+
+.avail-strip .detail-panel {
+    min-height: 88px;
+    font-size: .85rem;
+}
+
+/* Availability strip: event cards */
+.avail-strip .detail-panel .border {
+    border-color: #e9ecef !important;
+}
+.avail-strip .detail-panel .badge {
+    font-weight: 500;
+    letter-spacing: .2px;
+}
+
+/* ── Rooms breadcrumb row ── */
+#roomsBreadcrumbRow .breadcrumb {
+  --bs-breadcrumb-divider-color: var(--text-light);
+  margin-bottom: 0;
+  flex-wrap: nowrap;
+}
+
+#roomsBreadcrumbRow .breadcrumb-item a {
+  color: var(--navy);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+#roomsBreadcrumbRow .breadcrumb-item a:hover {
+  color: var(--navy-mid);
+  text-decoration: underline;
+}
+
+#roomsBreadcrumbRow .breadcrumb-item.active {
+  color: var(--text-muted);
+  font-weight: 600;
 }

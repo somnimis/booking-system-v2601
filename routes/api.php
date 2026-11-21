@@ -84,20 +84,10 @@ Route::get('/facility-details/{id}', [FacilityController::class, 'getFacilityDet
 Route::post('/facilities/check-conflict', [FacilityController::class, 'checkConflict']);
 Route::get('/equipment-details/{id}', [EquipmentController::class, 'getEquipmentDetails']);
 
-// Public catalog endpoints
-Route::prefix('facilities')->group(function () {
-    Route::get('/parent-buildings-for-rooms', [FacilityCategoryController::class, 'getParentBuildingsForRooms']);
-    Route::get('/buildings', [FacilityCategoryController::class, 'getBuildings']);
-    Route::get('/venue-count', [FacilityCategoryController::class, 'getVenuesCount']);
-    Route::get('/venues', [FacilityCategoryController::class, 'getVenues']);
-    Route::get('/rooms', [FacilityCategoryController::class, 'getRooms']);
-    Route::get('/{id}', [FacilityCategoryController::class, 'show']);
-});
-
-Route::prefix('facility-categories')->group(function () {
-    Route::get('/venues', [FacilityCategoryController::class, 'getVenueCategories']);
-    Route::get('/rooms', [FacilityCategoryController::class, 'getRoomCategories']);
-});
+// Public catalog — category trees (source of truth: FacilityController)
+Route::get('/facility-categories/venues', [FacilityController::class, 'categoriesForVenues']);
+Route::get('/facility-categories/rooms',  [FacilityController::class, 'categoriesForRooms']);
+Route::get('/facilities/global-search', [FacilityController::class, 'globalSearch']);
 
 // ---------------- Calendar Events ---------------- //
 Route::get('/requisition-forms/calendar-events', [CalendarEventsController::class, 'getCalendarEvents']);
@@ -116,6 +106,8 @@ Route::get('/availability/facility/{facilityId}/schedule', [AvailabilityControll
 Route::get('/availability/facilities/hierarchy', [AvailabilityController::class, 'getFacilitiesHierarchy']);
 Route::get('/availability/search', [AvailabilityController::class, 'searchAvailability']);
 Route::get('/availability/facilities/list', [AvailabilityController::class, 'getFacilitiesListFlat']);
+Route::get('/availability/equipment/{equipmentId}/week', [AvailabilityController::class, 'getEquipmentWeekAvailability'])
+    ->whereNumber('equipmentId');
 
 // ---------------- Lookup Tables (for testing) ---------------- //
 Route::get('/admin-role', [AdminController::class, 'adminRoles']);

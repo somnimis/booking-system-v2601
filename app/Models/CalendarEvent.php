@@ -10,7 +10,7 @@ class CalendarEvent extends Model
 
     protected $fillable = [
         'event_name',
-        'event_type',
+        'event_type_id',
         'description',
         'start_date',
         'end_date',
@@ -57,6 +57,11 @@ class CalendarEvent extends Model
             return substr($value, 0, 8);
         }
         return $value;
+    }
+
+        public function eventType()
+    {
+        return $this->belongsTo(\App\Models\EventType::class, 'event_type_id', 'event_type_id');
     }
 
     /**
